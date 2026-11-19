@@ -1,9 +1,14 @@
 # Controller support
 
-Legacy D2 (1.14d) never had a controller. D2R does, and that's the UX bar. We build it as hand-written
-code in `Redivivus/port/input/`, platform-neutral, fed by thin adapters: SDL2 `SDL_GameController`
-(Phase 1, so it can be designed and tested on Linux) and ps2sdk `padman` for the DualShock 2 (Phase 2).
-USB mouse and keyboard stay fully supported alongside it.
+Legacy D2 (1.14d) never had a controller. D2R does, and that's the UX bar: the owner wants a
+complete controller system, not a pad that drives a mouse. It's hand-written code in
+`Redivivus/port/input/`, platform-neutral, fed by thin adapters: ps2sdk `padman` for the DualShock 2
+(`backend/ps2/pad.cpp`) and, for testing on Linux, SDL2 `SDL_GameController` (not written yet) or
+scripted pad steps. USB mouse and keyboard stay fully supported alongside it.
+
+**Status (2026-11-20):** only the virtual mouse exists (`input/virtual_mouse.cpp`: right stick moves
+a cursor, buttons click and send hotkeys; L3+R3 toggles D-pad text entry). Everything below
+"Plan" is to be built. The plan was agreed with the owner on 2026-11-20.
 
 ## Prior art (research 2026-11-17)
 
@@ -13,76 +18,109 @@ USB mouse and keyboard stay fully supported alongside it.
 | [d2decomped](https://github.com/psi29a/d2decomped) | 1.14d reimplementation with full SDL3 gamepad support: stick walking by direction, soft targeting, d-pad panel hopping, store trading, skill picker, weapon swap, rebindable actions, 7+7 skill slots with an LT layer and a radial assign wheel (PRs #50, #53, #63, #229, #347; `docs/design/controller-plan.md`) | GPL-3.0 | Design reference: read docs and behaviour, **never copy code** |
 | [D2Vita](https://github.com/Franckrst/D2Vita) | Original 1.14d via box86 on Vita. Left stick walks, right stick is a free cursor, L is aim-assist (walk-to and attack the best target), R right-click, d-pad belt 1–4, Select radial menu, remappable `controls.txt` | GPL-3.0 | Scheme reference only |
 | [DevilutionX](https://github.com/diasurgical/devilutionX) | Diablo 1 port with a mature controller scheme and dead-zone handling | Sustainable Use License | Scheme reference only |
-| Xpadder / AutoHotkey / Steam Input layouts | Map the pad onto mouse and keyboard from outside the game | n/a | Proves layer 0 is playable; nothing more |
 
 No standalone controller mod for legacy 1.14d turned up. The working implementations are all inside
 ports or reimplementations, which matches our approach: we own the message pump, so the pad lives in
 the engine rather than outside it.
 
-## Layers
-
-Each layer is shippable by itself and falls back to the one below.
-
-**Layer 0: virtual mouse.** Pad → synthesized `WM_MOUSEMOVE`/`WM_[LR]BUTTON*`/`WM_KEY*` through the
-shim's message queue. Right stick drives the cursor with acceleration; triggers are left and right
-click; buttons map to D2's own hotkeys. It needs no knowledge of game state and works on every screen,
-menus included. This is the first milestone on both backends.
-
-**Layer 1: in-world play.** It reads game state from hand-written code (calls into generated functions,
-reads of generated globals, resolved by **address** through the Ghidra DB, never by guessing):
-- Left stick walks by direction: a move target at a fixed radius from the player in screen space, held
-  while deflected. Run follows the game's run toggle.
-- Soft targeting: the nearest hostile, object or item inside a cone around the stick or facing
-  direction, highlighted through the game's own hover unit. Primary attack and interact go to it.
-- Skill slots: face buttons and the right trigger hold skills; a held shoulder gives a second set.
-  Assignments are stored per character in a sidecar file next to the save. **`.d2s` is never touched.**
-- The d-pad drives belt slots 1–4; a held modifier gives belt 5–8 in LoD when a belt is worn.
-
-**Layer 2: UI.** Inventory, stash, cube, vendor and skill tree hop the cursor cell by cell or button by
-button from a hit-test table per panel. A radial wheel handles skill assignment and quick panels. The
-overlay is drawn into the 8-bit frame by the backend before present, with the game's palette and
-font, so it's identical on SDL and GS.
-
-## Action model
+## Architecture
 
 ```
-adapter (SDL / padman)  ->  PadState {buttons, sticks, triggers, pressure}
-                         ->  Bindings (rebindable, ini)   ->  Action stream
-Action stream           ->  Layer 2 (if a panel is open) / Layer 1 (in world) / Layer 0 (fallback)
-                         ->  WM_* messages or game calls on the game thread
+adapter (padman / SDL / script)  ->  PadState {buttons, sticks}
+  -> Bindings (input.ini, rebindable)  ->  Actions (Walk, Confirm, Back, Skill1..8, Belt1..8, ...)
+  -> Context (read from game state each frame)
+       FrontEnd menu | CharSelect | CharCreate | World | Panel(kind) | NpcDialog | TextEntry
+  -> that context's handler  ->  game calls or WM_* messages, on the game thread
+  -> Overlay (highlight frames, ground glow, button glyphs) drawn into the 8-bit frame before present
 ```
 
-- Adapters hold no game logic and game code never sees SDL or ps2sdk types.
-- Everything is delivered on the game thread at message-pump time, so it's deterministic and
-  replayable: the smoke test's input file can carry pad events.
-- Dead zones are radial, with separate inner and outer values per stick. DualShock 2 analogue mode is
-  forced on through padman; pressure-sensitive face buttons are unused at first.
+- **Context detection** reads game state, resolved by **address** through the Ghidra DBs (Mac pairs
+  first), never guessed: is a game running, which front-end screen is up, which panels are open,
+  is an NPC menu or text box active.
+- **Adapters hold no game logic**; game code never sees SDL or ps2sdk types.
+- **Deterministic**: everything is delivered at message-pump time on the game thread, so scripts and
+  live input (`tools/port/live.sh`) can carry pad steps (`<frame> pad <buttons> [lx ly rx ry]`, to add).
+- **The virtual mouse stays** as a fallback (toggle combo) for anything not covered.
+- **Overlay**: drawn by hand-written code into the 8-bit frame with the game's palette (nearest
+  colours) so it's identical on SDL and GS. The ground glow is an isometric ellipse under the target;
+  first version draws over the frame, later possibly in the game's floor pass so units cover it.
+- **Settings**: bindings and dead zones in `input.ini` next to the game's ini. Skill-button
+  assignments per character in a sidecar file next to the save. **`.d2s` is never touched.**
+- Dead zones radial, inner and outer per stick. DualShock 2 analogue mode forced on through padman.
 
-## Default layout (DualShock 2 labels)
+## What each context does
 
-| Input | In world | In panels |
-|-|-|-|
-| Left stick | Walk | Move cursor (coarse) |
-| Right stick | Free cursor (layer 0) / aim override | Move cursor (fine) |
-| D-pad | Belt 1–4 (hold L1: 5–8) | Hop cell or button |
-| ✕ | Interact / pick up / primary on target | Click |
-| ○ | Skill slot | Back / close |
-| □ | Skill slot | Move item to stash/inventory |
-| △ | Skill slot | Item details |
-| R1 | Skill slot | Next tab |
-| L1 (hold) | Second skill set | Previous tab |
-| R2 / L2 | Right / left click (layer 0) | — |
-| L3 | Toggle run | — |
-| R3 | Show items (hold) | — |
-| Start | Game menu (Esc) | — |
-| Select | Radial: inventory, character, skills, quests, map, merc | — |
+**Front end (main menu, character select/create, difficulty, options, in-game Esc menu).** D2Win
+builds these screens from a list of controls (buttons, edit boxes, lists, scroll bars). Read that list
+and hop between controls by direction (D-pad / left stick: pick the nearest control in that
+direction); ✕ activates, ○ is Back/Esc, a highlight frame marks the focus. Character select is a grid
+of the list's entries. Text boxes use the existing D-pad text entry. One mechanism for every screen,
+no per-screen coordinates.
 
-These are starting values to be tuned on hardware. Every entry is rebindable.
+**World.**
+- Left stick walks by direction: a move target at a fixed radius from the player, refreshed while
+  deflected. L3 toggles run.
+- Soft targeting: best unit (hostile, object, item, NPC, portal, waypoint) in a cone around the stick
+  or facing direction, with stickiness so it doesn't flicker; shown by the ground glow and fed
+  through the game's own hover unit so names/health bars appear as with a mouse.
+- ✕ attacks / opens / picks up / talks to the target (left skill); with no target, nothing.
+- Skill slots: □ ○ △ R1, and a second set while L1 is held (8 total). Button glyphs drawn over the
+  skill icons/bar. R2 fires the right-hand skill at the target.
+- D-pad: belt 1–4, belt 5–8 while L1 held. R3 (hold) shows items on the ground.
+- Start: game menu (Esc). Select: a wheel for inventory, character, skills, quests, automap,
+  mercenary (or direct hotkeys while Select is held, if the wheel is too slow).
 
-## Open items
+**Panels.**
+- Inventory, stash, cube, vendor, belt: cursor snaps cell to cell (by item, not just grid cell);
+  ✕ pick up / place, □ quick move between inventory and stash/vendor (shift/ctrl-click semantics),
+  △ item details / compare, L1/R1 tabs, ○ close.
+- Skill tree: hop between skill nodes; ✕ spends a point; a "assign" button puts the skill on a slot.
+- Waypoint list, NPC dialogue menus, quest log: up/down through entries, ✕ choose, ○ back.
+- Character panel: hop stat "+" buttons.
 
-- Find by address the stable entry points for: the player unit, screen↔world projection, the hover
-  unit, move/attack/skill commands, belt use and the panel-open state. Mac pairs first.
-- Check whether the D2Gdi path exposes the font and palette we need for the overlay without a second
-  renderer.
-- Decide whether PS2 USB pads (via SDL2-PS2 or a USB HID IRX) are worth supporting beyond DualShock 2.
+## Default layout (DualShock 2)
+
+| Input | Front end | World | Panels |
+|-|-|-|-|
+| Left stick | Move focus | Walk | Move cursor/focus |
+| Right stick | — | Aim override / free cursor | Fine cursor |
+| D-pad | Move focus | Belt 1–4 (L1: 5–8) | Hop cell / entry |
+| ✕ | Activate | Interact / primary on target | Click / place |
+| ○ | Back | Skill slot | Close |
+| □ | — | Skill slot | Quick move |
+| △ | — | Skill slot | Details |
+| R1 | — | Skill slot | Next tab |
+| L1 (hold) | — | Second skill set / belt 5–8 | Previous tab |
+| R2 | — | Right skill on target | — |
+| L2 | — | Swap weapons | — |
+| L3 / R3 | — | Run toggle / show items | — |
+| Start / Select | Esc / — | Game menu / panel wheel | Close all / — |
+
+Starting values; the owner tunes them on a real pad. Every entry is rebindable.
+
+## Plan (agreed 2026-11-20)
+
+1. **Groundwork.** Find by address and document in this file: the player unit, unit position and
+   screen↔world projection, the hover unit, the move / left-skill / right-skill / interact commands
+   (or the client's click handlers they come from), belt use, the open-panel state, the selected
+   skills, the D2Win control list of the current front-end screen. Add the context detector, the
+   action/binding layer, and `pad` script steps. Exit: a script can log the context and the controls
+   on each front-end screen and the nearest units in town.
+2. **Front-end menus.** Control hopping with a highlight on every front-end screen. Exit: from boot
+   to Rogue Encampment with only pad steps (new character and loading a save).
+3. **Walking, targeting, ground glow, ✕ interact.** Exit: script walks to the waypoint, uses it,
+   kills monsters in Black Marsh, picks up an item, talks to an NPC.
+4. **Skill slots with glyphs, belt, L2 swap, panel wheel / hotkeys.**
+5. **Panels**: inventory/stash/cube/vendor cell hopping and quick move, skill tree, waypoint list,
+   NPC menus, character stats.
+6. **Polish**: `input.ini` rebinding, dead zones, per-character skill sidecar, SDL GameController
+   adapter, README/doc update. Feel (sensitivity, target stickiness, glow brightness) needs the
+   owner with a pad: ship defaults, then tune.
+
+Each step must stay UBSan-alignment clean (`tools/port/sanitize-sweep.sh`) and keep the virtual
+mouse working as a fallback.
+
+## Open questions
+
+- Does D2Gdi expose the font and palette we need for the overlay without a second renderer?
+- PS2 USB pads (SDL2-PS2 or a USB HID IRX) beyond DualShock 2: later, if at all.

@@ -1,12 +1,16 @@
 # Handoff: where HellStation stands and what's next
 
-Written 2026-11-18, rewritten at the end of 2026-11-19, updated through the night of 2026-11-20, for whoever picks the work up next (the
+Written 2026-11-18, rewritten at the end of 2026-11-19, updated through the end of 2026-11-20, for whoever picks the work up next (the
 owner is changing Claude accounts, so assume no memory of earlier sessions: everything needed is in
 the repo). Read [AGENTS.md](../../AGENTS.md) first (the contract), then this. The full history is
 in [PORTING_LOG.md](../../PORTING_LOG.md); each entry opens with an "In short:" line. The task list
 is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
+
+**2026-11-20 (end of day): next is the controller system** (see "Next", item 0). The day also
+added the UBSan alignment sweep (`tools/port/sanitize-sweep.sh`, four fixes, clean), PCSX2
+closing itself after runs, and the sound encoder at -O2 with waste counters.
 
 **2026-11-20 (late): the IOP's spare 1.5 MB is used.** 1 MB caches the disc (town from the
 disc 44 s -> 12 s); the rest, up to 1.25 MB when run from the host, holds copies of decoded
@@ -36,7 +40,7 @@ memory. Towns run at 22-25 FPS. Fights are 25 FPS most of the time, but some str
 goal is **a disc in a stock retail PS2**; don't pitch emulator-only or "extended RAM" setups.
 Every change is measured at the retail cap.
 
-The overnight commits on `main` are not pushed (the owner pushes). `git log origin/main..main`
+Commits on `main` may not be pushed yet (the owner pushes). `git log origin/main..main`
 lists them: the DirectSound shim and SDL mixer, the PS2 sound backend and IOP module, the memory
 policies that make room for sound, the yield fix, -Os by default, the disc image and disc boot,
 pad text entry, and their docs.
@@ -73,6 +77,21 @@ cache 3 MB, tile LRU 2 MB (67-80% full in Black Marsh), string tables ~1.2 MB, U
 AnimData.d2 0.56 MB.
 
 ## Next, in the order I'd take them
+
+**0. The controller system (owner's priority, agreed 2026-11-20).** The owner wants a complete
+controller system, not the current pad-as-mouse: context-aware menus (character select/create by
+D-pad focus), stick walking, soft targeting with a glow on the ground, skills on face buttons with
+on-screen glyphs, belt on the D-pad, panel hotkeys, cell hopping in inventory/stash/vendor.
+Design, default layout and a six-step plan with exit criteria: [controller.md](controller.md).
+Start at step 1 (groundwork: find the entry points by address in the Ghidra DBs, context detector,
+action layer, `pad` script steps). Existing code: `Redivivus/port/input/` (virtual mouse, scripts),
+`backend/ps2/pad.cpp` (padman). The SDL backend has no gamepad support yet; test with script steps.
+
+**Parked, lower priority than the controller:** lazy sound encoding (encode just ahead of each
+voice's play position instead of whole buffers at Unlock; `backend/ps2/audio.cpp` logs
+`encoded X frames/s ... (Z frames/s unplayed)`, 35-70% of encoding is wasted in fights; costs
+per-voice PCM in EE RAM), USB/OPL loading (the practical way onto a retail console), fight speed on
+a disc boot (L2 gets only ~300 KiB there).
 
 1. **Listen to it.** Sound has only been checked by readback, voice envelopes and (on Linux) an
    analysed WAV. Run PCSX2 with audio on and listen: effects, ambience, music, the mix balance.
