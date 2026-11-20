@@ -13,6 +13,8 @@ strnlen strpbrk strrchr strstr strtok time tolower toupper vfprintf vsnprintf vs
 gmtime_r localtime_r timegm strcasecmp strncasecmp
 # Math (double precision, as the original's x87 code computes them):
 cos cosl floor log log10 log10l logl pow powl sin sinl sqrt
+# Port code only (input/virtual_mouse.cpp's stick response), never game code:
+sqrtf
 # Backend only (POSIX, SDL, threads, crash handling):
 backtrace backtrace_symbols_fd clock_gettime close closedir fopen fstat fstat64 lseek64 mkdir
 nanosleep open opendir raise read readdir rename sched_yield sigaction signal stat stat64 unlink

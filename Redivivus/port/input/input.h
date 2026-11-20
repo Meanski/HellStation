@@ -22,6 +22,11 @@ int set1_from_vk(int vk);
 //   <frame> text <characters...>  typed characters (rest of the line)
 //   <frame> quit                  close the window
 //   <frame> where                 log the objects near the player and where to click them
+//   <frame> pad <buttons> [lx ly rx ry]
+//                                 hold these pad buttons ("cross+l1", "none") and stick
+//                                 positions (-128..127, +y down) until the next pad step
+//   <frame> context               log the controller's context, the front end's controls
+//                                 and, in game, the units near the player
 // '#' starts a comment. A step's events come out one per call.
 //
 // Live input: poll_live() reads the lines appended to a file since its last

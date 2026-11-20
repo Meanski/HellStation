@@ -5,6 +5,7 @@
 // writes every Nth presented frame (HS_FRAME_DUMP_EVERY, default 60) as a PPM,
 // which is how headless runs produce screenshots.
 #include "Redivivus/port/platform.h"
+#include "Redivivus/port/input/controller.h"
 #include "Redivivus/port/input/input.h"
 
 #include <SDL2/SDL.h>
@@ -112,6 +113,25 @@ void dump_frame() {
 
 // ---- Scripted input (HS_INPUT_SCRIPT=<file>, HS_LIVE_INPUT=<file>; format in port/input/input.h) ----
 hs::input::Script g_script;
+// The controller: no SDL game controller yet (controller.md, step 6), so only
+// "pad" script steps drive it; the virtual mouse behind it then does nothing.
+hs::input::Controller g_controller;
+uint32_t g_padFrame = ~0u;
+
+// The controller's events for this frame, sampled once per presented frame.
+bool next_controller(hs_event* ev) {
+    if (g_frameW && g_padFrame != g_frameNo) {
+        g_padFrame = g_frameNo;
+        hs::input::PadState none;
+        g_controller.update(none, &g_mouseX, &g_mouseY, g_frameW, g_frameH);
+    }
+    if (!g_controller.next(ev)) return false;
+    if (ev->type == HS_EV_MOUSE_MOVE || ev->type == HS_EV_MOUSE_BUTTON) { g_mouseX = ev->x; g_mouseY = ev->y; }
+    if (ev->type == HS_EV_MOUSE_BUTTON) g_keys[ev->button == HS_BUTTON_LEFT ? 0x01 : ev->button == HS_BUTTON_RIGHT ? 0x02 : 0x04] = ev->down;
+    if (ev->type == HS_EV_KEY) g_keys[ev->vk & 0xFF] = ev->down;
+    ev->x = g_mouseX; ev->y = g_mouseY;
+    return true;
+}
 
 bool next_scripted(hs_event* ev) {
     static bool loaded;
@@ -124,7 +144,9 @@ bool next_scripted(hs_event* ev) {
         livePolled = g_frameNo / 25;
         g_script.poll_live(live, g_frameNo);
     }
-    if (!g_script.next(g_frameNo, ev)) return false;
+    bool got = g_script.next(g_frameNo, ev);
+    while (got && g_controller.consume(*ev)) got = g_script.next(g_frameNo, ev);
+    if (!got) return false;
     if (ev->type == HS_EV_MOUSE_MOVE || ev->type == HS_EV_MOUSE_BUTTON) { g_mouseX = ev->x; g_mouseY = ev->y; }
     if (ev->type == HS_EV_MOUSE_BUTTON && ev->button == HS_BUTTON_LEFT) g_keys[0x01] = ev->down;
     if (ev->type == HS_EV_MOUSE_BUTTON && ev->button == HS_BUTTON_RIGHT) g_keys[0x02] = ev->down;
@@ -252,7 +274,7 @@ int hs_input_poll(hs_event* ev) {
             continue;
         }
     }
-    return 0;
+    return next_controller(ev) ? 1 : 0;
 }
 
 int hs_input_key_down(int vk) { return g_keys[vk & 0xFF]; }

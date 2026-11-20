@@ -1,0 +1,22 @@
+# Controller groundwork check (docs/port/controller.md, step 1): log the
+# controller's context and the front end's controls on each screen on the way
+# to the Rogue Encampment with a new character, then the units near the
+# player, then drive the pad: triangle (inventory through the virtual mouse)
+# must switch the context to "panel" and start (Esc) close it again.
+600  context            # main menu
+700  click 400 308      # Single Player
+900  context            # character select (or create, with no saves)
+1500 click 400 300      # Barbarian
+1600 context            # character create
+2300 text Hellstation   # character name
+2500 click 700 555      # OK
+3200 context            # town: units near the player
+3300 pad triangle       # inventory
+3302 pad none
+3350 context
+3400 pad start          # close it
+3402 pad none
+3450 context
+3500 pad none 0 -100    # stick up: logs nothing in the world, moves the fallback cursor
+3510 pad none
+3550 quit

@@ -26,6 +26,27 @@ int set1_from_vk(int vk) {
     }
 }
 
+// "cross+l1" -> PadButton bits; "none" is 0. False for an unknown name.
+static bool parse_buttons(const char* text, uint32_t* out) {
+    static const struct { const char* name; uint32_t bit; } kNames[] = {
+        {"up", kPadUp}, {"down", kPadDown}, {"left", kPadLeft}, {"right", kPadRight},
+        {"cross", kPadCross}, {"circle", kPadCircle}, {"square", kPadSquare}, {"triangle", kPadTriangle},
+        {"l1", kPadL1}, {"r1", kPadR1}, {"l2", kPadL2}, {"r2", kPadR2}, {"l3", kPadL3}, {"r3", kPadR3},
+        {"start", kPadStart}, {"select", kPadSelect}, {"none", 0},
+    };
+    *out = 0;
+    char buf[128];
+    std::snprintf(buf, sizeof buf, "%s", text);
+    for (char* tok = std::strtok(buf, "+"); tok; tok = std::strtok(nullptr, "+")) {
+        bool found = false;
+        for (const auto& n : kNames) {
+            if (!std::strcmp(tok, n.name)) { *out |= n.bit; found = true; break; }
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
 struct Script::Step {
     uint32_t frame;
     std::vector<hs_event> events;
@@ -74,6 +95,21 @@ bool Script::parse(const char* text, uint32_t now, Step* out) {
             ch.type = HS_EV_CHAR; ch.ch = (unsigned char)*c;
             step.events.push_back(ch);
         }
+    } else if (!std::strcmp(cmd, "pad")) {
+        char names[128] = "";
+        int axes[4] = {0, 0, 0, 0};
+        std::sscanf(rest, "%127s %d %d %d %d", names, &axes[0], &axes[1], &axes[2], &axes[3]);
+        uint32_t buttons;
+        if (!parse_buttons(names, &buttons)) {
+            hs_log("input script: bad pad buttons '%s'", names);
+            return false;
+        }
+        e.type = HS_EV_PAD;
+        e.pad_buttons = buttons;
+        for (int i = 0; i < 4; i++) e.pad_axes[i] = axes[i] < -128 ? -128 : axes[i] > 127 ? 127 : axes[i];
+        step.events.push_back(e);
+    } else if (!std::strcmp(cmd, "context")) {
+        e.type = HS_EV_DEBUG_CONTEXT; step.events.push_back(e);
     } else if (!std::strcmp(cmd, "where")) {
         e.type = HS_EV_DEBUG_WHERE; step.events.push_back(e);
     } else if (!std::strcmp(cmd, "quit")) {

@@ -1117,3 +1117,30 @@ none.**
 - Also checked on the way: the owner's PS2 save folder had `mang.ma0`-`ma3` as empty
   directories (automap files that never saved), left by an older build. The current build
   writes them as files (4,872 bytes after save and exit).
+
+## 2026-11-20: controller groundwork (plan step 1)
+
+**In short: the controller now knows which screen it's on. A script can log the context
+(front end, world, panel, ...) with every front-end control (11 on the main menu, 22-26 on
+character create) and the units near the player in town (37), and `pad` script steps drive
+it. Play is unchanged: the virtual mouse still handles every context.**
+
+- `overrides/controller_game.cpp` reads (never writes) D2Win's control list
+  (`pFormImage ?: pFormsList`, walked as `INPUT_FormMouseHandler` 004fa860 does; rect is
+  `x in [PosX, PosX+SizeX)`, `y in [PosY-SizeY, PosY)`; state bit 0 visible, bit 2 active),
+  each button's hotkey VK (`D2WinButton` +0x50) and label (+0x64), D2Client's panel flags
+  (`GFX_bShowUIFlag`) and the player (`GetPlayerUnit_UI` 00463dd0). Plain-C interface in
+  `input/game.h`, so `input/` and the backends still see no game types.
+- `input/controller.{h,cpp}`: context detection, the default bindings of controller.md per
+  group (front end / world with an L1 layer / panel), action edge sets. A button still held
+  when the context changes (the press that opened a panel) doesn't fire again in the new one.
+- Script steps `pad <buttons> [lx ly rx ry]` (held until the next) and `context`; both
+  backends take them. The SDL backend now runs the controller too (no SDL game controller yet).
+- `docs/port/host-imports.txt` allows `sqrtf`: the SDL link now pulls in the virtual mouse.
+- Checked with `tools/port/scripts/controller-probe.txt` on `build-linux-nodbg` (800x600):
+  main menu -> character create -> town, triangle opens the inventory (context world ->
+  panel), Start closes it (panel -> world). The PS2 build links; not run in PCSX2 for this.
+- Found for step 2: character select already moves through its grid with arrow keys
+  (`CHARSEL_HandleKeyNavExpansion` 00439e90), Esc clicks the screen's escape button
+  (`INPUT_FormEscapeKey` 004fa760), OK's hotkey is Enter, and the class portraits on
+  character create are image controls with no hotkeys (clicked by position).

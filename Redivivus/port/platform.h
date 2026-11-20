@@ -120,7 +120,9 @@ void hs_video_set_title(const char* title);
 enum hs_event_type {
     HS_EV_NONE = 0, HS_EV_QUIT, HS_EV_MOUSE_MOVE, HS_EV_MOUSE_BUTTON, HS_EV_MOUSE_WHEEL,
     HS_EV_KEY, HS_EV_CHAR, HS_EV_FOCUS,
-    HS_EV_DEBUG_WHERE  // scripted "where": log the objects around the player (overrides/debug_where.cpp)
+    HS_EV_DEBUG_WHERE,  // scripted "where": log the objects around the player (overrides/debug_where.cpp)
+    HS_EV_DEBUG_CONTEXT,  // scripted "context": log the controller's view of the game (overrides/controller_game.cpp)
+    HS_EV_PAD  // scripted "pad": the pad state to hold from now on (consumed by the controller, never posted)
 };
 enum { HS_BUTTON_LEFT = 1, HS_BUTTON_RIGHT = 2, HS_BUTTON_MIDDLE = 3 };
 typedef struct hs_event {
@@ -133,6 +135,8 @@ typedef struct hs_event {
     int repeat;        // HS_EV_KEY: auto-repeat
     int ch;            // HS_EV_CHAR: character (Latin-1)
     int wheel;         // HS_EV_MOUSE_WHEEL: +/- notches
+    unsigned pad_buttons;  // HS_EV_PAD: hs::input::PadButton bits held
+    int pad_axes[4];       // HS_EV_PAD: lx, ly, rx, ry, -128..127 (+x right, +y down)
 } hs_event;
 // Pumps the platform and returns the next event; 0 when none is pending.
 int  hs_input_poll(hs_event* ev);

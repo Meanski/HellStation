@@ -14,6 +14,7 @@
 // next present waits only if that blank hasn't come yet.
 #include "Redivivus/port/platform.h"
 #include "Redivivus/port/backend/ps2/pad.h"
+#include "Redivivus/port/input/controller.h"
 #include "Redivivus/port/input/input.h"
 
 #include <cstring>
@@ -31,7 +32,7 @@ int g_frameW, g_frameH;
 uint32_t g_frameNo;      // presented frames: the clock for scripts and the pad
 uint32_t g_padFrame = ~0u;
 hs::input::Script g_script;
-hs::input::VirtualMouse g_mouse;
+hs::input::Controller g_controller;
 int g_mouseX = 400, g_mouseY = 300;
 bool g_keys[256];
 
@@ -149,13 +150,14 @@ int hs_input_poll(hs_event* ev) {
         g_script.poll_live("host:live.txt", g_frameNo);
     }
     bool got = g_script.next(g_frameNo, ev);
+    while (got && g_controller.consume(*ev)) got = g_script.next(g_frameNo, ev);
     if (!got && g_frameW && g_padFrame != g_frameNo) {
         g_padFrame = g_frameNo;
         hs::input::PadState pad;
         hs_ps2_pad_read(&pad);
-        g_mouse.update(pad, &g_mouseX, &g_mouseY, g_frameW, g_frameH);
+        g_controller.update(pad, &g_mouseX, &g_mouseY, g_frameW, g_frameH);
     }
-    if (!got) got = g_mouse.next(ev);
+    if (!got) got = g_controller.next(ev);
     if (!got) return 0;
     if (ev->type == HS_EV_MOUSE_MOVE || ev->type == HS_EV_MOUSE_BUTTON) { g_mouseX = ev->x; g_mouseY = ev->y; }
     if (ev->type == HS_EV_MOUSE_BUTTON) g_keys[ev->button == HS_BUTTON_LEFT ? 0x01 : ev->button == HS_BUTTON_RIGHT ? 0x02 : 0x04] = ev->down;

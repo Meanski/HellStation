@@ -6,9 +6,12 @@ complete controller system, not a pad that drives a mouse. It's hand-written cod
 (`backend/ps2/pad.cpp`) and, for testing on Linux, SDL2 `SDL_GameController` (not written yet) or
 scripted pad steps. USB mouse and keyboard stay fully supported alongside it.
 
-**Status (2026-11-20):** only the virtual mouse exists (`input/virtual_mouse.cpp`: right stick moves
-a cursor, buttons click and send hotkeys; L3+R3 toggles D-pad text entry). Everything below
-"Plan" is to be built. The plan was agreed with the owner on 2026-11-20.
+**Status (2026-11-20):** step 1 (groundwork) is done: `input/controller.cpp` detects the
+context and maps buttons to actions, `overrides/controller_game.cpp` reads the game state, and
+`pad` / `context` script steps drive and log it (`tools/port/scripts/controller-probe.txt`).
+No context handles its actions yet: the virtual mouse (`input/virtual_mouse.cpp`: sticks move a
+cursor, buttons click and send hotkeys; L3+R3 toggles D-pad text entry) still drives every
+screen. Next is step 2. The plan was agreed with the owner on 2026-11-20.
 
 ## Prior art (research 2026-11-17)
 
@@ -39,7 +42,7 @@ adapter (padman / SDL / script)  ->  PadState {buttons, sticks}
   is an NPC menu or text box active.
 - **Adapters hold no game logic**; game code never sees SDL or ps2sdk types.
 - **Deterministic**: everything is delivered at message-pump time on the game thread, so scripts and
-  live input (`tools/port/live.sh`) can carry pad steps (`<frame> pad <buttons> [lx ly rx ry]`, to add).
+  live input (`tools/port/live.sh`) can carry pad steps (`<frame> pad cross+l1 [lx ly rx ry]`, held until the next).
 - **The virtual mouse stays** as a fallback (toggle combo) for anything not covered.
 - **Overlay**: drawn by hand-written code into the 8-bit frame with the game's palette (nearest
   colours) so it's identical on SDL and GS. The ground glow is an isometric ellipse under the target;
@@ -47,6 +50,28 @@ adapter (padman / SDL / script)  ->  PadState {buttons, sticks}
 - **Settings**: bindings and dead zones in `input.ini` next to the game's ini. Skill-button
   assignments per character in a sidecar file next to the save. **`.d2s` is never touched.**
 - Dead zones radial, inner and outer per stick. DualShock 2 analogue mode forced on through padman.
+
+## Game state the controller reads (step 1)
+
+Addresses are 1.14d Windows, from the generated `.map` files (the Ghidra plugin wasn't
+available for this pass; the Mac pairs are still to check). Globals are bound by symbol.
+
+| What | Where | Notes |
+|-|-|-|
+| Front-end controls | D2Win `pFormImage` (modal) else `pFormsList`, linked by `pNext` (+0x3C) | Walked as `INPUT_FormMouseHandler` 004fa860 does. Rect: x in [PosX, PosX+SizeX), y in [PosY-SizeY, PosY): PosY is the bottom. `dwState` bit 0 visible (`D2WINMAIN_SetControlVisible` 004f96f0), bit 2 active (004f9740). |
+| Button hotkey, label | `D2WinButton` +0x50 `nHotkeyVK`, +0x64 `wszLabel` | A key message with that VK clicks it (`D2WINBUTTON_HandleHotkey` 005011f0). OK = Enter, EXIT = Esc. |
+| Back on any screen | `INPUT_FormEscapeKey` 004fa760 | Esc clicks `gpEscapeButton`. |
+| Character select grid | `CHARSEL_HandleKeyNavExpansion` 00439e90 | Arrow keys move through it (two columns). |
+| Open panels | D2Client `GFX_bShowUIFlag` (`D2UIFlagStrc`, one BOOL each) | Read by `DRAW_UI` 00456ee0. Indices in `input/game.h`. |
+| Player | `GetPlayerUnit_UI` 00463dd0 | Null outside a game: that is "in game". |
+| Hover unit | `GetSelectedUnit` 00467a10, `SetSelectedUnit_I` 00466de0, `SELECT_UpdateSelectedUnit` 00467ac0 | For soft targeting (step 3). |
+| Unit position, room | `GetCoords` 00620870, `UNITS_GetRoom` 00620bb0 | Used by the `where` step. |
+
+Contexts: none (loading), frontend (D2Win controls, no player), world, panel (inventory, character,
+skill tree, quick skill, shop, stash, cube, waypoints, quests, party, mercenary, help), npcdialog,
+gamemenu (Esc menu), textentry (chat line). Still to find: screen<->world projection (the `where`
+step assumes the player at (320, 232) in a 640x480 frame), the move / skill / interact commands,
+belt use, the selected skills.
 
 ## What each context does
 
