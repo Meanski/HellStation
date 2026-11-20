@@ -63,6 +63,13 @@ void VirtualMouse::type_backspace() {
     push(e);
 }
 
+void VirtualMouse::set_text_mode(bool on) {
+    if (on == textMode_) return;
+    textMode_ = on;
+    textIndex_ = -1;
+    hs_log("pad: text entry %s", textMode_ ? "on (D-pad: up/down letter, right next, left delete)" : "off");
+}
+
 void VirtualMouse::push(const hs_event& e) {
     if (tail_ - head_ >= kQueue) return;  // a stalled consumer drops input rather than growing
     queue_[tail_++ % kQueue] = e;
@@ -122,9 +129,7 @@ void VirtualMouse::update(const PadState& pad, int* x, int* y, int frameW, int f
     const uint32_t pressed = changed & held;
     constexpr uint32_t kSticks = kPadL3 | kPadR3;
     if ((held & kSticks) == kSticks && (pressed & kSticks)) {
-        textMode_ = !textMode_;
-        textIndex_ = -1;
-        hs_log("pad: text entry %s", textMode_ ? "on (D-pad: up/down letter, right next, left delete)" : "off");
+        set_text_mode(!textMode_);
         return;
     }
     if (textMode_) {

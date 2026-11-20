@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 #include "Redivivus/port/input/game.h"
 
@@ -182,10 +183,291 @@ void Controller::update(const PadState& hardware, int* x, int* y, int frameW, in
         hs_log("pad: %s:%s", context_name(ctx), list);
     }
 
-    // No context handles its actions yet: the virtual mouse drives every screen.
-    mouse_.update(pad, x, y, frameW, frameH);
+    overlay_ = hs_overlay{};
+    if (ctx != Context::FrontEnd) {
+        focus_ = nullptr;
+        cursorFree_ = false;
+        if (mouse_.text_mode() && ctx != Context::None) mouse_.set_text_mode(false);
+    }
+    if (ctx == Context::FrontEnd) {
+        front_end(pad, x, y, frameW, frameH);
+    } else {
+        // Contexts without a handler yet: the virtual mouse drives them.
+        mouse_.update(pad, x, y, frameW, frameH);
+    }
+    hs_game_set_overlay(&overlay_);
 }
 
-bool Controller::next(hs_event* ev) { return mouse_.next(ev); }
+// ---- Front end ----------------------------------------------------------------------
+
+void Controller::push(const hs_event& e) {
+    if (tail_ - head_ >= kQueue) return;
+    queue_[tail_++ % kQueue] = e;
+}
+
+void Controller::key(int vk) {
+    hs_event e{};
+    e.type = HS_EV_KEY;
+    e.vk = vk;
+    e.scancode = set1_from_vk(vk);
+    e.down = 1;
+    push(e);
+    e.down = 0;
+    push(e);
+}
+
+void log_focus(const hs_game_control& c) {
+    hs_log("pad: focus %s \"%s\" at %d,%d size %dx%d", hs_game_control_type_name(c.type), c.label, c.x, c.y, c.w, c.h);
+}
+
+void Controller::move_to(int x, int y, int* cx, int* cy) {
+    *cx = x;
+    *cy = y;
+    hs_event e{};
+    e.type = HS_EV_MOUSE_MOVE;
+    e.x = x;
+    e.y = y;
+    push(e);
+}
+
+void Controller::click(int x, int y) {
+    hs_event e{};
+    e.type = HS_EV_MOUSE_BUTTON;
+    e.x = x;
+    e.y = y;
+    e.button = HS_BUTTON_LEFT;
+    e.down = 1;
+    push(e);
+    e.down = 0;
+    push(e);
+}
+
+namespace {
+constexpr int kFormEditBox = 1;
+constexpr int kVkReturn = 0x0D, kVkEscape = 0x1B, kVkLeft = 0x25, kVkUp = 0x26, kVkRight = 0x27, kVkDown = 0x28;
+constexpr int kFormButton = 6, kFormImage = 2, kFormAnimImage = 3, kFormTextBox = 4;
+// What the prompt bar must not cover: visible buttons and edit boxes (active or
+// greyed out) and anything the focus can reach, but not a full-screen backdrop.
+// Buttons count even when hidden: character create's OK is drawn greyed out with its
+// visible bit clear until the name is long enough. Small text boxes are labels
+// ("Character Name"); big ones are panels the hints may sit on.
+bool avoid_it(const hs_game_control& c, int frameW, int frameH) {
+    if (c.w <= 0 || c.h <= 0 || (c.w >= frameW && c.h >= frameH)) return false;
+    if (c.type == kFormButton || c.type == kFormEditBox) return c.x < frameW && c.y < frameH;
+    if (!c.visible) return false;
+    return (c.type == kFormTextBox && c.h <= 24) || (c.active && c.pressable);
+}
+int cx_of(const hs_game_control& c) { return c.x + c.w / 2; }
+int cy_of(const hs_game_control& c) { return c.y + c.h / 2; }
+}  // namespace
+
+// D2Win builds every front-end screen from one list of controls, so one rule
+// serves them all: the focus is a control that is visible, active and has its own
+// press callback; the D-pad moves it to the nearest such control in that
+// direction (or, with none there, sends the arrow key, which character select
+// uses to scroll); on character select the selection follows the focus and
+// cross plays (Enter); elsewhere cross clicks it; circle is Esc, which the game sends to the
+// screen's back button. Edit boxes take the focus too (they have no callback).
+// The cursor sits on the focus. Text entry (an edit box
+// confirmed, or L3+R3) hands the D-pad to the virtual mouse until cross.
+void Controller::front_end(const PadState& pad, int* x, int* y, int frameW, int frameH) {
+    // The virtual mouse keeps the right stick (a free cursor) and L3+R3; in text
+    // entry it also takes the D-pad, Start and the left stick, as before.
+    PadState rest = pad;
+    if (mouse_.text_mode()) {
+        rest.buttons &= ~(uint32_t)kPadCross;
+    } else {
+        rest.buttons &= kPadL3 | kPadR3;
+        rest.lx = rest.ly = 0;
+    }
+    if (mouse_.text_mode() && actions_.hit(kActConfirm)) {
+        mouse_.set_text_mode(false);
+        actions_.pressed &= ~(1ull << kActConfirm);
+    }
+    constexpr int kStickFree = 24;
+    if (rest.rx > kStickFree || rest.rx < -kStickFree || rest.ry > kStickFree || rest.ry < -kStickFree) {
+        if (!cursorFree_ && focus_) hs_log("pad: cursor free");
+        cursorFree_ = true;
+    }
+    mouse_.update(rest, x, y, frameW, frameH);
+
+    static hs_game_control controls[64];
+    int n = mouse_.text_mode() ? 0 : hs_game_read_controls(controls, 64);
+    if (n > 64) n = 64;
+    int focus = -1, best = -1;
+    for (int i = 0; i < n; i++) {
+        hs_game_control& c = controls[i];
+        bool usable = c.visible && c.active && (c.pressable || c.type == kFormEditBox) && c.w > 0 && c.h > 0 && !(c.w >= frameW && c.h >= frameH);
+        usable_[i] = usable;
+        if (!usable) continue;
+        if (c.id == focus_) focus = i;
+        // Default focus: the topmost, then leftmost (SINGLE PLAYER, the first character).
+        if (best < 0 || c.y < controls[best].y || (c.y == controls[best].y && c.x < controls[best].x)) best = i;
+    }
+    // Focusing a control: the cursor goes there, and on character select the
+    // selection follows the focus (a click on the slot selects it).
+    // The focus wears a frame drawn by the overlay; the cursor stays hidden (D2Win shows
+    // it at every mouse move, so it only moves for clicks) until the right stick takes it.
+    auto focus_on = [&](const hs_game_control& c) {
+        focus_ = c.id;
+        cursorFree_ = false;
+        log_focus(c);
+        // Not when it's selected already: a second click within 500 ms would play it.
+        if (c.slot >= 0) {
+            int first = 0, total = 0, slots = 0, selected = -1;
+            hs_game_charsel(&first, &total, &slots, &selected);
+            if (first + c.slot != selected) {
+                move_to(cx_of(c), cy_of(c), x, y);
+                click(cx_of(c), cy_of(c));
+            }
+        }
+    };
+    // Text entry keeps the frame on the edit box it started from.
+    if (mouse_.text_mode()) {
+        static hs_game_control all[64];
+        int m = hs_game_read_controls(all, 64);
+        if (m > 64) m = 64;
+        for (int i = 0; i < m; i++) {
+            const hs_game_control& c = all[i];
+            if (avoid_it(c, frameW, frameH) && overlay_.avoid < HS_OVERLAY_AVOID)
+                overlay_.avoid_rect[overlay_.avoid++] = {c.x, c.y, c.w, c.h};
+            if (c.id != focus_) continue;
+            overlay_.focus = 1;
+            overlay_.fx = c.x; overlay_.fy = c.y; overlay_.fw = c.w; overlay_.fh = c.h;
+            overlay_.focus_caption = c.type == kFormEditBox;
+        }
+        overlay_.hide_cursor = !cursorFree_;
+        prompt(kPadUp | kPadDown, "Letter", true);
+        prompt(kPadRight, "Next", true);
+        prompt(kPadLeft, "Delete", true);
+        prompt(kPadCross, "Done", true);
+        return;
+    }
+    if (focus < 0 && best >= 0) {
+        focus = best;
+        focus_on(controls[best]);
+    }
+    if (focus < 0) return;
+    const hs_game_control& f = controls[focus];
+    front_end_prompts(controls, n, &f);
+
+    // Directions repeat while held: after 12 frames, every 4.
+    Action dir = kActNone;
+    for (Action a : {kActUp, kActDown, kActLeft, kActRight}) {
+        if (actions_.hit(a)) { dir = a; repeatDir_ = a; repeatFrames_ = 0; }
+    }
+    if (dir == kActNone && repeatDir_ != kActNone) {
+        if (!actions_.down(repeatDir_)) repeatDir_ = kActNone;
+        else if (++repeatFrames_ >= 12 && (repeatFrames_ - 12) % 4 == 0) dir = repeatDir_;
+    }
+    if (dir != kActNone && f.slot >= 0 && (dir == kActUp || dir == kActDown)) {
+        // Past the visible rows of character select, the game's arrow keys scroll the list.
+        int first = 0, total = 0, slots = 0, selected = -1;
+        hs_game_charsel(&first, &total, &slots, &selected);
+        bool scroll = dir == kActDown ? f.slot + 2 >= slots && first + f.slot + 2 < total : f.slot < 2 && first > 0;
+        if (scroll) {
+            key(dir == kActDown ? kVkDown : kVkUp);
+            return;
+        }
+    }
+    if (dir != kActNone) {
+        int dx = dir == kActLeft ? -1 : dir == kActRight ? 1 : 0, dy = dir == kActUp ? -1 : dir == kActDown ? 1 : 0;
+        int pick = -1;
+        long pickScore = 0;
+        for (int i = 0; i < n; i++) {
+            if (i == focus || !usable_[i]) continue;
+            long vx = cx_of(controls[i]) - cx_of(f), vy = cy_of(controls[i]) - cy_of(f);
+            long along = vx * dx + vy * dy, across = vx * dy - vy * dx;
+            if (across < 0) across = -across;
+            if (along <= 0 || across > 3 * along) continue;  // behind, or too far to the side
+            long score = along + 2 * across;
+            if (pick < 0 || score < pickScore) { pick = i; pickScore = score; }
+        }
+        if (pick >= 0) {
+            focus_on(controls[pick]);
+            front_end_prompts(controls, n, &controls[pick]);
+        } else {
+            key(dir == kActLeft ? kVkLeft : dir == kActRight ? kVkRight : dir == kActUp ? kVkUp : kVkDown);
+        }
+        return;
+    }
+
+    if (actions_.hit(kActConfirm)) {
+        const hs_game_control& c = controls[focus];
+        if (c.slot >= 0) {
+            key(kVkReturn);  // a character slot (already selected by focusing it): play it, as OK does
+        } else {
+            move_to(cx_of(c), cy_of(c), x, y);
+            click(cx_of(c), cy_of(c));
+            if (c.type == kFormEditBox) mouse_.set_text_mode(true);
+        }
+    } else if (actions_.hit(kActBack)) {
+        key(kVkEscape);
+    }
+}
+
+void Controller::prompt(uint32_t buttons, const char* label, bool beside) {
+    int& count = beside ? overlay_.focus_prompts : overlay_.prompts;
+    if (count >= HS_OVERLAY_PROMPTS) return;
+    hs_overlay_prompt& p = (beside ? overlay_.focus_prompt : overlay_.prompt)[count++];
+    p.buttons = buttons;
+    std::snprintf(p.label, sizeof p.label, "%s", label);
+}
+
+// What the buttons do on this screen, for the focused control.
+void Controller::front_end_prompts(const hs_game_control* controls, int n, const hs_game_control* f) {
+    overlay_ = hs_overlay{};
+    overlay_.hide_cursor = !cursorFree_;
+    if (!cursorFree_) {
+        overlay_.focus = 1;
+        overlay_.fx = f->x; overlay_.fy = f->y; overlay_.fw = f->w; overlay_.fh = f->h;
+        // Images that take clicks are figures standing in the scene (character create's
+        // classes): lighting their rect would light a box of background around them.
+        overlay_.focus_ground = f->type == kFormImage || f->type == kFormAnimImage;
+        overlay_.focus_caption = f->type == kFormEditBox;  // "Character Name" is painted above it
+        // A character slot is its name box and the class-icon box just right of it.
+        for (int i = 0; f->slot >= 0 && i < n; i++) {
+            const hs_game_control& c = controls[i];
+            int dy = c.y - f->y;
+            if (c.visible && c.x == f->x + f->w && dy >= -2 && dy <= 2 && c.h >= f->h - 2 && c.h <= f->h + 2) {
+                overlay_.fw = c.x + c.w - f->x;
+                break;
+            }
+        }
+    }
+    const hs_game_control* escape = nullptr;
+    for (int i = 0; i < n; i++) {
+        // The bar keeps clear of the screen's buttons and boxes, greyed-out ones too.
+        const hs_game_control& c = controls[i];
+        if ((usable_[i] || avoid_it(c, 1 << 20, 1 << 20)) && overlay_.avoid < HS_OVERLAY_AVOID)
+            overlay_.avoid_rect[overlay_.avoid++] = {c.x, c.y, c.w, c.h};
+        // Esc goes to the screen's back button; a button with Esc as its hotkey names it.
+        if (controls[i].hotkey == kVkEscape && controls[i].visible && !escape) escape = &controls[i];
+    }
+    // What cross does goes beside the focus; the D-pad needs no prompt.
+    prompt(kPadCross, f->slot >= 0 ? "Play" : f->type == kFormEditBox ? "Type" : "Select", true);
+    if (escape) {
+        // The button's first word, capitalised: "EXIT DIABLO II" -> "Exit", "CANCEL" ->
+        // "Cancel"; "Back" when it has no label.
+        char word[24] = "Back";
+        if (escape->label[0]) {
+            size_t i = 0;
+            for (; escape->label[i] && escape->label[i] != ' ' && i + 1 < sizeof word; i++) {
+                char ch = escape->label[i];
+                word[i] = (i && ch >= 'A' && ch <= 'Z') ? (char)(ch - 'A' + 'a') : ch;
+            }
+            word[i] = 0;
+        }
+        prompt(kPadCircle, word);
+    }
+}
+
+bool Controller::next(hs_event* ev) {
+    if (head_ != tail_) {
+        *ev = queue_[head_++ % kQueue];
+        return true;
+    }
+    return mouse_.next(ev);
+}
 
 }  // namespace hs::input

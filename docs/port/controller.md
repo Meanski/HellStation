@@ -6,12 +6,18 @@ complete controller system, not a pad that drives a mouse. It's hand-written cod
 (`backend/ps2/pad.cpp`) and, for testing on Linux, SDL2 `SDL_GameController` (not written yet) or
 scripted pad steps. USB mouse and keyboard stay fully supported alongside it.
 
-**Status (2026-11-20):** step 1 (groundwork) is done: `input/controller.cpp` detects the
-context and maps buttons to actions, `overrides/controller_game.cpp` reads the game state, and
-`pad` / `context` script steps drive and log it (`tools/port/scripts/controller-probe.txt`).
-No context handles its actions yet: the virtual mouse (`input/virtual_mouse.cpp`: sticks move a
-cursor, buttons click and send hotkeys; L3+R3 toggles D-pad text entry) still drives every
-screen. Next is step 2. The plan was agreed with the owner on 2026-11-20.
+**Status (2026-11-21):** steps 1 and 2 are done, and the overlay exists. Step 1:
+`input/controller.cpp` detects the context and maps buttons to actions,
+`overrides/controller_game.cpp` reads the game state, and `pad` / `context` script steps drive
+and log it. Step 2: every front-end screen is driven by focus, marked and prompted by the
+overlay (`overrides/controller_overlay.cpp`) in the style the owner approved in PCSX2 on
+2026-11-21 (see "Visual style"); `tools/port/scripts/pad-new-character.txt` and
+`pad-load-save.txt` go from the main menu to the Rogue Encampment with pad steps only (Linux
+build; the owner's save on the PS2 too, through the difficulty prompt). The in-game contexts
+still fall back to the virtual mouse (`input/virtual_mouse.cpp`: sticks move a cursor, buttons
+click and send hotkeys; L3+R3 toggles D-pad text entry). **Next: the research in "In-game:
+research before building", then a per-context design for the owner, then step 3.** The plan was
+agreed with the owner on 2026-11-20.
 
 ## Prior art (research 2026-11-17)
 
@@ -75,12 +81,31 @@ belt use, the selected skills.
 
 ## What each context does
 
-**Front end (main menu, character select/create, difficulty, options, in-game Esc menu).** D2Win
-builds these screens from a list of controls (buttons, edit boxes, lists, scroll bars). Read that list
-and hop between controls by direction (D-pad / left stick: pick the nearest control in that
-direction); ✕ activates, ○ is Back/Esc, a highlight frame marks the focus. Character select is a grid
-of the list's entries. Text boxes use the existing D-pad text entry. One mechanism for every screen,
-no per-screen coordinates.
+**Front end (main menu, character select/create, difficulty, options).** Built (step 2).
+D2Win builds these screens from one list of controls; the focus is a control that is visible,
+active and has its own press callback (`fpOnPress`), or an edit box. The D-pad or left stick
+moves it to the nearest such control in that direction (scored by distance along the direction
+plus twice the distance across it, within a cone); with nothing there it sends the arrow key.
+✕ clicks the focus; on an edit box it also turns on D-pad text entry, and ✕ again turns it off.
+○ and Start send Esc, which D2Win gives to the screen's back button. It starts on the topmost
+control (SINGLE PLAYER; the first character; the Barbarian). The game's cursor is hidden while
+the pad has the focus (D2Win shows it at every mouse move, so it only moves for clicks; it still
+blinks for one frame on a click) and comes back when the right stick moves it.
+
+The overlay marks the focus and says what ✕ does, inline (see "Visual style" below): a button
+or slot lights up with a fire glow round its edge, a class portrait on character create gets a
+glow on the ground at its feet, and `✕ Select` / `✕ Play` / `✕ Type` sits beside the focus
+(right, else left, below, above: the first place clear of other controls). While typing a name,
+`Letter / Next / Delete / ✕ Done` sit above the name box. ○ and the first word of the screen's
+back button (`○ Exit`, `○ Cancel`; `○ Back` when it has no label) sit near the bottom edge, at
+the lowest spot clear of the controls. No D-pad prompt: moving is obvious.
+
+Character select reads which name box is which slot (`gaCharSelScreenSlotControls`) and how
+many characters there are: the focus skips class-icon boxes, empty slots and the scroll strip;
+focusing a slot selects it (one click, never on the selected one: two within 500 ms would play
+it); ✕ on a slot sends Enter (OK's hotkey); Up/Down past the visible rows send the arrow key, so
+the game scrolls. Class portraits on character create take clicks only once the screen's intro
+has played. The in-game Esc menu is D2Client's, not D2Win's: still the virtual mouse.
 
 **World.**
 - Left stick walks by direction: a move target at a fixed radius from the player, refreshed while
@@ -102,6 +127,59 @@ no per-screen coordinates.
 - Skill tree: hop between skill nodes; ✕ spends a point; a "assign" button puts the skill on a slot.
 - Waypoint list, NPC dialogue menus, quest log: up/down through entries, ✕ choose, ○ back.
 - Character panel: hop stat "+" buttons.
+
+## Visual style (agreed with the owner 2026-11-21)
+
+Everything the controller draws must look like part of Diablo II, not a layer pasted on top.
+The owner rejected flat boxes, panels and grey UI as "photoshopped on", and a legend bar of
+every button as a help guide; what was accepted is in `overrides/controller_overlay.cpp`:
+
+- **Light, don't box.** The focus is shown by changing the game's own pixels: the control is
+  lit warmer and brighter (as by torchlight) and a fire-coloured glow fades out around it. A
+  figure standing in the scene gets a glow on the ground at its feet instead (an ellipse,
+  strongest in the middle, dithered fade). The in-game target mark is to be that ground glow.
+- **Prompts inline, beside the thing they act on**, only for what the player needs now: ✕'s
+  action next to the focus; ○ in a corner because it belongs to the screen. No D-pad prompt.
+- **The game's materials**: Font16 (readable once the 800x600 front end is scaled to a TV;
+  the small Exocet button font blurred on the PS2), gold text (`PALETTE_GOLD`) with a dark
+  drop shadow, button symbols as dark gems in a gold rim (like the gems on D2's buttons), a
+  soft shadow behind text that fades at the ends instead of a panel.
+- **Colours from the live palette**: lighten/glow/shade tables map each palette entry to the
+  entry nearest a tinted version of it, rebuilt only when the palette changes, so the look
+  follows each screen's and act's palette. The renderer's own blend modes were tried: draw
+  mode 4 ("burn") turned buttons black in the front end.
+- **Show the owner early**: a PCSX2 run (or frame captures) at each visible step.
+
+Mechanics: a wrap on `D2GFX_EndScene` (004f6190) draws into `gpRenderBackBufferBits` after the
+game's cursor and before the present, so it is identical on SDL and the GS. The controller fills
+an `hs_overlay` (`input/game.h`) each frame; the game side draws it.
+
+## In-game: research before building (next session)
+
+The world and panels need the same treatment and a lot more design. Before writing code, study
+how these games did it, from footage and their manuals/UI (design references only, no assets):
+
+1. **Diablo II: Resurrected on console (PS4/PS5/Xbox/Switch): the main reference.** The same
+   game rebuilt for a pad. Find out: how targeting works (auto-target cone, stickiness, the
+   target highlight/outline, cycling targets), what marks where you aim on the ground, how
+   skills map to buttons (the radial/assignment UI, the skill-bar glyphs, L1/R1 layers), belt
+   and potion buttons, how the inventory/stash/cube/vendor are navigated (cursor snapping by
+   item, the "action" prompts per item, compare, quick-move), how panel switching works
+   (hotkeys shown on screen at all times, e.g. tab glyphs on the panel edges), the waypoint list,
+   NPC dialogue, picking up items (the item label list), the automap, and what's in the
+   always-visible HUD prompts.
+2. **Diablo (PS1, 1998)**: the original console port of an isometric click-to-move game: how
+   it handled walking, attacking, the belt, spell selection and inventory on a DualShock with
+   PS1-era limits (close to ours).
+3. **Diablo III on Switch / consoles**: direct stick movement, skills on face buttons with the
+   glyphs on the action bar, the radial inventory/menu wheel, auto-targeting and the target
+   ring under enemies, item pickup by walking near.
+
+Then write down, per context (world, inventory, stash/cube/vendor, skill tree, waypoint, NPC,
+quest log, automap, Esc menu): the layout, what's drawn on screen, and which button glyphs are
+shown where. The owner's stated wants so far: a glowing mark on the ground where you're
+targeting; panels like the inventory with their hotkeys always shown on screen; the same
+native-looking style as the menus. Present that to the owner before building step 3.
 
 ## Default layout (DualShock 2)
 
@@ -132,7 +210,7 @@ Starting values; the owner tunes them on a real pad. Every entry is rebindable.
    action/binding layer, and `pad` script steps. Exit: a script can log the context and the controls
    on each front-end screen and the nearest units in town.
 2. **Front-end menus.** Control hopping with a highlight on every front-end screen. Exit: from boot
-   to Rogue Encampment with only pad steps (new character and loading a save).
+   to Rogue Encampment with only pad steps (new character and loading a save). Done 2026-11-21.
 3. **Walking, targeting, ground glow, ✕ interact.** Exit: script walks to the waypoint, uses it,
    kills monsters in Black Marsh, picks up an item, talks to an NPC.
 4. **Skill slots with glyphs, belt, L2 swap, panel wheel / hotkeys.**
@@ -147,5 +225,9 @@ mouse working as a fallback.
 
 ## Open questions
 
-- Does D2Gdi expose the font and palette we need for the overlay without a second renderer?
+- ~~Does D2Gdi expose the font and palette we need for the overlay without a second renderer?~~
+  Yes: D2Win's `DRAW_text`/`SetAndReturnLastFont` and the renderer's `prgbq_00989c40` palette and
+  back buffer, drawn into at `D2GFX_EndScene` (2026-11-21).
+- The in-game overlay draws after the whole scene, so a ground glow covers units' feet. If that
+  looks wrong in game, draw it in the floor pass instead (before units).
 - PS2 USB pads (SDL2-PS2 or a USB HID IRX) beyond DualShock 2: later, if at all.

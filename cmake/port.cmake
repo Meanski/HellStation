@@ -82,6 +82,7 @@ set(HS_PORT_OVERRIDES
     "Storm|-|_ZN5Storm6Source5SFileL21SFILE_SearchHashTableEP13D2ArchiveStrcscPc=hs_Storm_SFILE_SearchHashTable,_ZN5Storm6Source5SFileL10SFILE_HashEiPc=hs_Storm_SFILE_Hash"
     "Storm|-|_ZN5Storm6Source5SFileL26SFILE_HandleAsyncReadErrorEP18D2StormAsyncOpStrc=hs_Storm_HandleAsyncReadError,_ZL26lpCriticalSection_00779068=hs_Storm_StreamCs"
     "D2Sound|-|_ZL22gpWavFileCacheListHead=hs_D2Sound_gpWavFileCacheListHead,_ZL21gpaSoundEffectBuffers=hs_D2Sound_gpaSoundEffectBuffers"
+    "D2Launch|-|_ZL27gaCharSelScreenSlotControls=hs_D2Launch_gaCharSelScreenSlotControls,_ZL25g_nCharSelNavigationIndex=hs_D2Launch_g_nCharSelNavigationIndex,_ZL24gnCharSelScreenSlotCount=hs_D2Launch_gnCharSelScreenSlotCount"
     "D2Client|-|_ZL21pSpellsClassSkilltree=hs_D2Client_pSpellsClassSkilltree,_ZL18gpInvMercBodyImage=hs_D2Client_gpInvMercBodyImage,_ZL25WaypointWayGateBackGround=hs_D2Client_WaypointWayGateBackGround"
 )
 
@@ -107,6 +108,7 @@ set(HS_PORT_WRAPS
     "Fog|Source/Fog/Memory.cpp|_ZN3Fog6Memory16FreeServerMemoryEP17D2PoolManagerStrcPvPcii"
     "Fog|Source/Fog/Memory.cpp|_ZN3Fog6Memory14FreeMemoryPoolEP17D2PoolManagerStrc"
     "D2Hell|Source/D2Hell/D2HellRoot.cpp|_ZN6D2Hell25D2FILE_AllocAndLoadD2FileEP17D2PoolManagerStrcPcPjS2_i"
+    "D2gfx|Source/D2gfx/D2GFX.cpp|_ZN5D2gfx5D2GFX14D2GFX_EndSceneEv"
     "D2Client|Source/D2Client/UI/Draw.cpp|_ZN8D2Client2UI4Draw7DRAW_UIEP14D2GameViewStrc"
     "D2Client|Source/D2Client/UI/Draw.cpp|_ZN8D2Client2UI4Draw12InitializeUIEv"
     "D2Client|Source/D2Client/UI/ui.cpp|_ZN8D2Client2UI2ui21UI_LoadAllPanelAssetsEv"

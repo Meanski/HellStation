@@ -1,0 +1,35 @@
+# Controller step 2 check (docs/port/controller.md): main menu -> new character ->
+# Rogue Encampment with pad steps only. Needs one saved character, so character
+# select comes up (rogue-encampment.txt makes one). Focus starts on SINGLE
+# PLAYER; on character select it starts on the first character, and down
+# reaches CREATE NEW; on character create it starts on the topmost class (the
+# Barbarian), whose portrait takes clicks only once the screen's intro is over.
+600  pad cross          # SINGLE PLAYER
+602  pad none
+900  pad down           # first character -> CREATE NEW
+902  pad none
+950  pad cross
+952  pad none
+1800 pad cross          # Barbarian
+1802 pad none
+2100 context            # the name box is active now
+2150 pad down           # -> the name box
+2152 pad none
+2200 pad cross          # click it: text entry on
+2202 pad none
+2210 pad up             # A
+2212 pad none
+2220 pad right          # next letter
+2222 pad none
+2230 pad up             # A
+2232 pad none
+2240 pad up             # B
+2242 pad none
+2250 pad cross          # text entry off
+2252 pad none
+2300 pad right          # -> OK
+2302 pad none
+2350 pad cross
+2352 pad none
+3000 context            # town
+3050 quit

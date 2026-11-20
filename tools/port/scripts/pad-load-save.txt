@@ -1,0 +1,17 @@
+# Controller step 2 check (docs/port/controller.md): main menu -> load a saved
+# character -> town with pad steps only. Needs two saved characters (run
+# rogue-encampment.txt, then pad-new-character.txt). On character select the
+# selection follows the focus; cross plays the selected character.
+600  pad cross          # SINGLE PLAYER
+602  pad none
+900  context            # character select: the filled slots
+950  pad right          # second character (selects it)
+952  pad none
+980  context            # selected 1
+1000 pad left           # back to the first
+1002 pad none
+1030 context            # selected 0
+1050 pad cross          # play it
+1052 pad none
+1600 context            # town
+1650 quit

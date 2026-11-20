@@ -40,16 +40,47 @@ typedef struct hs_game_control {
     int x, y, w, h;
     int visible;     // dwState bit 0
     int active;      // dwState bit 2: drawn and takes input
+    int pressable;   // has its own press callback (fpOnPress, +0x34): clicking it does something
     const void* id;  // the control, for identity across frames only (never dereference)
+    int slot;        // character select: the slot (0..7) of a name box holding a character, else -1
     int hotkey;      // buttons: the virtual key that clicks it (nHotkeyVK), 0 for none
     char label[32];  // buttons: the label, Latin-1 ('?' past it), "" for none
 } hs_game_control;
 // Fills up to max controls in list order; returns how many there are.
 int hs_game_read_controls(hs_game_control* out, int max);
 const char* hs_game_control_type_name(int type);
+// Character select: the list's first visible character, how many there are, the
+// slots per screen (two columns) and the selected character (-1 for none).
+void hs_game_charsel(int* first, int* total, int* slots, int* selected);
 
 // The "context" script step: logs the view, the controls and, in game, the units near the player.
 void hs_game_log_context(const char* context_name);
+
+// The controller's overlay, drawn into the frame at the end of every scene with the
+// game's own font and fill routines (overrides/controller_overlay.cpp), so it looks
+// the same on every backend. The controller sets it once per frame; it stays until
+// replaced.
+#define HS_OVERLAY_PROMPTS 6
+#define HS_OVERLAY_AVOID 24
+typedef struct hs_overlay_prompt {
+    uint32_t buttons;  // PadButton bits (input.h); all four D-pad bits draw one D-pad glyph
+    char label[24];    // Latin-1
+} hs_overlay_prompt;
+typedef struct hs_overlay {
+    int focus;               // mark the focus at (fx, fy, fw, fh), top-left, frame pixels
+    int fx, fy, fw, fh;
+    int focus_caption;       // the focus has a caption painted just above it (an edit box)
+    int focus_ground;        // as a glow on the ground at its foot (a figure: the class
+                             // portraits), not by lighting the whole rect (a button)
+    int hide_cursor;         // keep the game's mouse cursor hidden (the pad has the focus)
+    int focus_prompts;       // prompts drawn beside the focus frame (what it does)
+    hs_overlay_prompt focus_prompt[HS_OVERLAY_PROMPTS];
+    int prompts;             // the screen's prompts (back), near the bottom edge; 0 for none
+    hs_overlay_prompt prompt[HS_OVERLAY_PROMPTS];
+    int avoid;               // rects the bar must not cover (the screen's controls), top-left
+    struct { int x, y, w, h; } avoid_rect[HS_OVERLAY_AVOID];
+} hs_overlay;
+void hs_game_set_overlay(const hs_overlay* overlay);
 
 #ifdef __cplusplus
 }

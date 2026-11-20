@@ -1,12 +1,15 @@
 # Handoff: where HellStation stands and what's next
 
-Written 2026-11-18, rewritten at the end of 2026-11-19, updated through the end of 2026-11-20, for whoever picks the work up next (the
+Written 2026-11-18, rewritten at the end of 2026-11-19, updated through 2026-11-21, for whoever picks the work up next (the
 owner is changing Claude accounts, so assume no memory of earlier sessions: everything needed is in
 the repo). Read [AGENTS.md](../../AGENTS.md) first (the contract), then this. The full history is
 in [PORTING_LOG.md](../../PORTING_LOG.md); each entry opens with an "In short:" line. The task list
 is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
+
+**2026-11-21: the menus are done by pad, with a native-looking overlay the owner approved;
+next is research for the in-game controls** (see "Next", item 0).
 
 **2026-11-20 (end of day): next is the controller system** (see "Next", item 0). The day also
 added the UBSan alignment sweep (`tools/port/sanitize-sweep.sh`, four fixes, clean), PCSX2
@@ -83,9 +86,28 @@ controller system, not the current pad-as-mouse: context-aware menus (character 
 D-pad focus), stick walking, soft targeting with a glow on the ground, skills on face buttons with
 on-screen glyphs, belt on the D-pad, panel hotkeys, cell hopping in inventory/stash/vendor.
 Design, default layout and a six-step plan with exit criteria: [controller.md](controller.md).
-Start at step 1 (groundwork: find the entry points by address in the Ghidra DBs, context detector,
-action layer, `pad` script steps). Existing code: `Redivivus/port/input/` (virtual mouse, scripts),
-`backend/ps2/pad.cpp` (padman). The SDL backend has no gamepad support yet; test with script steps.
+Steps 1 (groundwork) and 2 (front-end menus by focus) are done, and the front end has an
+overlay the owner approved in PCSX2 on 2026-11-21: the focused button lights up with a fire
+glow, class portraits get a glow on the ground at their feet, `✕ Select` / `✕ Play` sits
+beside the focus, `○ Exit` in a corner (`overrides/controller_overlay.cpp`, a wrap on
+`D2GFX_EndScene`). **Read controller.md's "Visual style" before drawing anything**: the owner
+wants everything to look native to Diablo II (light the game's pixels, the game's font and gold,
+prompts inline beside what they act on), never boxes or a legend bar.
+
+**Next session starts with research, not code** (controller.md, "In-game: research before
+building"): how Diablo II: Resurrected on console (the main reference), Diablo on the PS1 and
+Diablo III on Switch handle targeting and its ground marker, skills on buttons, the belt,
+inventory/stash/vendor navigation, always-visible panel hotkeys, pickup, NPCs and waypoints.
+Turn that into a per-context design (layout, what's drawn, which glyphs where) and show it to the
+owner before building step 3 (stick walking, soft targeting with the ground glow, ✕ interact).
+The owner's stated wants: a glowing mark on the ground where you're targeting, panels like the
+inventory with their hotkeys always shown on screen, the menus' style throughout.
+
+Code: `Redivivus/port/input/controller.cpp`, `overrides/controller_game.cpp` (game state),
+`overrides/controller_overlay.cpp` (drawing), `backend/ps2/pad.cpp` (padman). The SDL backend has
+no gamepad support yet; test with `pad` script steps (`tools/port/scripts/pad-*.txt`), and look at
+frames (`run-linux.sh --frames`). `pad-load-save.txt` and `pad-new-character.txt` assume the
+Linux test save has two characters (Hellstation, AB); a third changes where Down lands.
 
 **Parked, lower priority than the controller:** lazy sound encoding (encode just ahead of each
 voice's play position instead of whole buffers at Unlock; `backend/ps2/audio.cpp` logs
@@ -215,6 +237,12 @@ HSB=build-ps2-os tools/port/drive.py hunt 14                     # 14 rounds of 
 - The owner wants visible results (footage, a clean README, a working demo) and an honest story
   with numbers: playable progress over infrastructure polish.
 - The repo is HellStation's own. Don't re-add Redivivus's scaffolding (CI, templates, README).
+- **Show visible work early and often** (a PCSX2 run with `--keep`, or frame captures) and keep
+  going between check-ins; don't end a turn on a question when the next step is clear. The owner
+  catches off-spec work by looking, and left once for a night that produced only a question.
+- UI must look native to Diablo II (controller.md, "Visual style").
+- Take dated PCSX2 screenshots of visible progress for the dev log: `docs/devlog/`, named in
+  the PORTING_LOG entry (`tools/port/winshot.sh PCSX2 <file>`; AGENTS.md rule 1's exception).
 
 ## Local-only state (not in git)
 

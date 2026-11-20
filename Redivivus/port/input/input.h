@@ -75,6 +75,9 @@ public:
     // frame coordinates and is moved in place.
     void update(const PadState& pad, int* x, int* y, int frameW, int frameH);
     bool next(hs_event* ev);
+    // D-pad text entry (L3+R3 toggles it; the controller turns it on for an edit box).
+    bool text_mode() const { return textMode_; }
+    void set_text_mode(bool on);
 
 private:
     void push(const hs_event& e);

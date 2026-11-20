@@ -1144,3 +1144,57 @@ it. Play is unchanged: the virtual mouse still handles every context.**
   (`CHARSEL_HandleKeyNavExpansion` 00439e90), Esc clicks the screen's escape button
   (`INPUT_FormEscapeKey` 004fa760), OK's hotkey is Enter, and the class portraits on
   character create are image controls with no hotkeys (clicked by position).
+
+## 2026-11-20: the pad drives the front end (plan step 2)
+
+**In short: main menu -> new character -> Rogue Encampment, and main menu -> saved character
+-> town, now run on pad steps only (`pad-new-character.txt`, `pad-load-save.txt`, Linux
+build). One rule for every D2Win screen: the D-pad moves a focus between the screen's
+clickable controls, ✕ clicks, ○ is Esc.**
+
+- Focusable: visible, active, with its own press callback (`D2ControlStrc::fpOnPress`, +0x34;
+  the per-type `fpPush` at +0x24 is set on every control, so it tells nothing), or an edit
+  box (no callback). Nearest in the pressed direction by along + 2 x across, within a cone;
+  nothing there sends the arrow key. Directions repeat after 12 frames, then every 4.
+- Character select: each slot is a name box and a class-icon box sharing
+  `CHARSEL_HandleCharListClick`; the focus takes only name boxes holding a character (three
+  D2Launch statics globalized for this, docs/port/overrides.md). Selection follows focus with
+  one click, never on the slot already selected (a second click within 500 ms plays it). ✕
+  sends Enter. The log shows `selected 0 -> 1 -> 0` as the focus moves right and back.
+- Character create: the class portraits ignore clicks until the screen's intro is over (a ✕
+  ~550 frames after the screen opened did nothing; ~850 frames worked). The name box takes
+  the focus, ✕ turns D-pad text entry on, ✕ again off; "AB" typed with up / right / up up.
+- Not checked yet: ○/Esc on each screen, the difficulty prompt (a modal list), more
+  characters than slots (scrolling), and any of it in PCSX2 at 640x480.
+
+## 2026-11-21: the menus show what the pad does (overlay)
+
+**In short: the front end now marks the focus and prompts inline, drawn into the game's own
+frame so it looks native: the focused button lights up with a fire glow, class portraits get a
+glow on the ground, `✕ Select` sits beside the focus and `○ Exit` in a corner. Approved by the
+owner in PCSX2; menus still 40 ms a frame on the PS2.**
+
+- Drawing: a wrap on `D2GFX_EndScene` (004f6190) draws into `gpRenderBackBufferBits` after the
+  game's cursor (`overrides/controller_overlay.cpp`). Text is D2Win's `DRAW_text` in Font16
+  (`SetAndReturnLastFont`, restored after). Colours are tables over the live palette
+  (`prgbq_00989c40`): lighten, three glow strengths, two shades, each entry mapped to the
+  nearest tinted colour; rebuilt only when the palette changes (a hash per frame).
+- The controller fills an `hs_overlay` (`input/game.h`) each frame: the focus rect, whether it's
+  a figure (ground glow) or has a caption above it, the prompts beside it, the screen's prompts,
+  and the controls to keep clear of. The hint goes right of the focus, else left, below, above;
+  the corner prompt at the lowest spot clear of controls.
+- The cursor is hidden while the pad has the focus (`D2WINMAIN_SetCursorVisible(0)` every frame;
+  D2Win shows it again at each mouse move, so the controller moves it only for clicks). The
+  right stick brings it back.
+- Iterations the owner steered: a gold box and a legend bar ("Move / Select / Exit Diablo II")
+  in the small Exocet font were unreadable once the PS2 scaled 800x600 to the TV, and looked
+  "photoshopped on"; the D-pad prompt was dropped as obvious; ✕'s prompt moved beside the focus.
+- Found: the renderer's draw mode 4 (burn) turns front-end pixels black (its table isn't a
+  lighten there); character create's OK button has its visible bit clear while greyed out; the
+  class portraits' click rects end at the knees; a script listing steps out of order never
+  starts; scripts must live inside the repo for the Linux container to see them.
+- Screenshots (PCSX2, the owner's save): `docs/devlog/2026-11-21-main-menu-pad-overlay.png`,
+  `docs/devlog/2026-11-21-character-select-pad-overlay.png`.
+- Checked: Linux frames of the main menu, character select, character create, name entry and the
+  name-taken popup; new character -> town and load save -> town on pad steps; PCSX2 with the
+  owner's save through the difficulty prompt (focus, ○ back out, Nightmare/Normal).

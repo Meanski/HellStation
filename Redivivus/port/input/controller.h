@@ -9,6 +9,7 @@
 
 #include <cstdint>
 
+#include "Redivivus/port/input/game.h"
 #include "Redivivus/port/input/input.h"
 
 namespace hs::input {
@@ -80,6 +81,24 @@ public:
 
 private:
     Context detect() const;
+    // Front end: focus hops between the screen's clickable controls (controller.md).
+    void front_end(const PadState& pad, int* x, int* y, int frameW, int frameH);
+    // The front end's prompt bar for the focused control.
+    void front_end_prompts(const hs_game_control* controls, int n, const hs_game_control* focus);
+    void prompt(uint32_t buttons, const char* label, bool beside = false);  // beside: next to the focus
+    void push(const hs_event& e);
+    void key(int vk);
+    void click(int x, int y);
+    void move_to(int x, int y, int* cx, int* cy);
+    const void* focus_ = nullptr;    // the focused control (identity only)
+    bool cursorFree_ = false;        // the right stick moved the cursor: show it, drop the frame
+    hs_overlay overlay_ = {};        // built each frame, handed to the game's draw
+    bool usable_[64] = {};           // front end: which of this frame's controls can take the focus
+    Action repeatDir_ = kActNone;    // the held direction and how long it's been held
+    unsigned repeatFrames_ = 0;
+    static constexpr unsigned kQueue = 32;
+    hs_event queue_[kQueue] = {};
+    unsigned head_ = 0, tail_ = 0;
     PadState scripted_;
     bool haveScripted_ = false;
     Context context_ = Context::None;

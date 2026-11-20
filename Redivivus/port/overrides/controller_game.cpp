@@ -12,6 +12,12 @@
 //   D2Win  D2WinButton               a control of type 6 (D2WinButton.h): nHotkeyVK at 0x50 (a key
 //                                    with that wParam clicks it, D2WINBUTTON_HandleHotkey 005011f0),
 //                                    wszLabel[256] at 0x64.
+//   D2Launch character select       each slot is a name box (gaCharSelScreenSlotControls[i]) and a
+//                                    class-icon box, both with CHARSEL_HandleCharListClick (0043a9d0)
+//                                    as callback; slot i shows character g_nCharSelNavigationIndex + i
+//                                    of TotalCurrentChars. The scroll strip beside them calls
+//                                    MAINMENU_CharSelScrollbarCallback (00439df0). The statics are
+//                                    globalized in cmake/port.cmake.
 //   D2Client GFX_bShowUIFlag         one BOOL per panel (D2UIFlagStrc, globals.h); read by DRAW_UI
 //                                    (00456ee0) to decide what to draw.
 //   D2Client GetPlayerUnit_UI        00463dd0: the client's player unit, null outside a game.
@@ -36,12 +42,19 @@ extern void* hs_cg_forms __asm__("_ZN5D2Win3Src9D2WinMain10pFormsListE");
 extern void* hs_cg_modal __asm__("_ZN5D2Win3Src9D2WinMain10pFormImageE");
 extern int32_t hs_cg_ui_flags[HS_PANEL_COUNT] __asm__("_ZN8D2Client2UI4Draw15GFX_bShowUIFlagE");
 void hs_debug_where(void);  // overrides/debug_where.cpp
+HS_CC int hs_cg_charlist_click(void*) __asm__("_ZN8D2Launch7CharSel27CHARSEL_HandleCharListClickEP12D2ControlMsg");
+HS_CC int hs_cg_charsel_scroll(void*) __asm__("_ZN8D2Launch7CharSel33MAINMENU_CharSelScrollbarCallbackEP13D2ControlStrc");
+extern void* hs_cg_charsel_slots[8] __asm__("hs_D2Launch_gaCharSelScreenSlotControls");
+extern int32_t hs_cg_charsel_first __asm__("hs_D2Launch_g_nCharSelNavigationIndex");
+extern int32_t hs_cg_charsel_slot_count __asm__("hs_D2Launch_gnCharSelScreenSlotCount");
+extern int32_t hs_cg_charsel_total __asm__("_ZN8D2Launch7CharSel17TotalCurrentCharsE");
+extern int32_t hs_cg_charsel_selected __asm__("_ZN8D2Launch7CharSel18nSelectedCharIndexE");
 }
 
 namespace {
 // D2ControlStrc (Source/D2Client/D2ControlStrc.h, packed; every field used here is
 // at a multiple of 4 from a 4-aligned allocation, so word loads are safe).
-constexpr size_t kType = 0x00, kState = 0x08, kPosX = 0x0C, kPosY = 0x10, kSizeX = 0x14, kSizeY = 0x18,
+constexpr size_t kType = 0x00, kState = 0x08, kPush = 0x34, kPosX = 0x0C, kPosY = 0x10, kSizeX = 0x14, kSizeY = 0x18,
                  kNext = 0x3C;
 constexpr size_t kButtonHotkey = 0x50, kButtonLabel = 0x64;
 constexpr int kFormButton = 6;
@@ -129,6 +142,19 @@ extern "C" int hs_game_read_controls(hs_game_control* out, int max) {
         o.y = posY - o.h;
         o.visible = (state & 1) != 0;
         o.active = (state & 4) != 0;
+        const void* callback = field<const void*>(c, kPush);
+        o.pressable = callback != nullptr;
+        o.slot = -1;
+        if (callback == (const void*)&hs_cg_charsel_scroll) o.pressable = 0;
+        if (callback == (const void*)&hs_cg_charlist_click) {
+            o.pressable = 0;  // a class icon or an empty slot, unless it's a filled name box
+            for (int i = 0; i < 8 && i < hs_cg_charsel_slot_count; i++) {
+                if (hs_cg_charsel_slots[i] == c && hs_cg_charsel_first + i < hs_cg_charsel_total) {
+                    o.slot = i;
+                    o.pressable = 1;
+                }
+            }
+        }
         o.id = c;
         o.hotkey = 0;
         o.label[0] = 0;
@@ -144,6 +170,13 @@ extern "C" int hs_game_read_controls(hs_game_control* out, int max) {
         }
     }
     return n;
+}
+
+extern "C" void hs_game_charsel(int* first, int* total, int* slots, int* selected) {
+    *first = hs_cg_charsel_first;
+    *total = hs_cg_charsel_total;
+    *slots = hs_cg_charsel_slot_count;
+    *selected = hs_cg_charsel_selected;
 }
 
 extern "C" void hs_game_log_context(const char* context_name) {
@@ -165,9 +198,15 @@ extern "C" void hs_game_log_context(const char* context_name) {
     int n = hs_game_read_controls(controls, 64);
     for (int i = 0; i < n && i < 64; i++) {
         const hs_game_control& c = controls[i];
-        hs_log("context: control %d %s at %d,%d size %dx%d%s%s hotkey 0x%x \"%s\"", i,
+        hs_log("context: control %d %s at %d,%d size %dx%d%s%s%s slot %d hotkey 0x%x \"%s\"", i,
                hs_game_control_type_name(c.type), c.x, c.y, c.w, c.h, c.visible ? " visible" : "",
-               c.active ? " active" : "", c.hotkey, c.label);
+               c.active ? " active" : "", c.pressable ? " pressable" : "", c.slot, c.hotkey, c.label);
+    }
+    bool charsel = false;
+    for (int i = 0; i < n && i < 64; i++) charsel = charsel || controls[i].slot >= 0;
+    if (charsel) {
+        hs_log("context: character select: %d characters, first shown %d, selected %d", (int)hs_cg_charsel_total,
+               (int)hs_cg_charsel_first, (int)hs_cg_charsel_selected);
     }
     if (v.in_game) hs_debug_where();
 }
