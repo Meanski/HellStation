@@ -96,9 +96,10 @@ The overlay marks the focus and says what ✕ does, inline (see "Visual style" b
 or slot lights up with a fire glow round its edge, a class portrait on character create gets a
 glow on the ground at its feet, and `✕ Select` / `✕ Play` / `✕ Type` sits beside the focus
 (right, else left, below, above: the first place clear of other controls). While typing a name,
-`Letter / Next / Delete / ✕ Done` sit above the name box. ○ and the first word of the screen's
-back button (`○ Exit`, `○ Cancel`; `○ Back` when it has no label) sit near the bottom edge, at
-the lowest spot clear of the controls. No D-pad prompt: moving is obvious.
+`Letter / Next / Delete / ✕ Done` sit above the name box. ○ sits beside the screen's own
+back button (EXIT, CANCEL: the button names the action, so the symbol stands alone); a screen
+whose back button has no label or is off screen (the difficulty prompt) gets `○ Back` near the
+bottom edge, at the lowest spot clear of the controls. No D-pad prompt: moving is obvious.
 
 Character select reads which name box is which slot (`gaCharSelScreenSlotControls`) and how
 many characters there are: the focus skips class-icon boxes, empty slots and the scroll strip;
@@ -139,7 +140,8 @@ every button as a help guide; what was accepted is in `overrides/controller_over
   figure standing in the scene gets a glow on the ground at its feet instead (an ellipse,
   strongest in the middle, dithered fade). The in-game target mark is to be that ground glow.
 - **Prompts inline, beside the thing they act on**, only for what the player needs now: ✕'s
-  action next to the focus; ○ in a corner because it belongs to the screen. No D-pad prompt.
+  action next to the focus; ○ beside the screen's back button (owner, 2026-11-21: "the exit
+  should be next to the exit button"). No D-pad prompt.
 - **The game's materials**: Font16 (readable once the 800x600 front end is scaled to a TV;
   the small Exocet button font blurred on the PS2), gold text (`PALETTE_GOLD`) with a dark
   drop shadow, button symbols as dark gems in a gold rim (like the gems on D2's buttons), a

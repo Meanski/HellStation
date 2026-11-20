@@ -271,6 +271,8 @@ int cy_of(const hs_game_control& c) { return c.y + c.h / 2; }
 // The cursor sits on the focus. Text entry (an edit box
 // confirmed, or L3+R3) hands the D-pad to the virtual mouse until cross.
 void Controller::front_end(const PadState& pad, int* x, int* y, int frameW, int frameH) {
+    frameW_ = frameW;
+    frameH_ = frameH;
     // The virtual mouse keeps the right stick (a free cursor) and L3+R3; in text
     // entry it also takes the D-pad, Start and the left stick, as before.
     PadState rest = pad;
@@ -447,18 +449,16 @@ void Controller::front_end_prompts(const hs_game_control* controls, int n, const
     // What cross does goes beside the focus; the D-pad needs no prompt.
     prompt(kPadCross, f->slot >= 0 ? "Play" : f->type == kFormEditBox ? "Type" : "Select", true);
     if (escape) {
-        // The button's first word, capitalised: "EXIT DIABLO II" -> "Exit", "CANCEL" ->
-        // "Cancel"; "Back" when it has no label.
-        char word[24] = "Back";
-        if (escape->label[0]) {
-            size_t i = 0;
-            for (; escape->label[i] && escape->label[i] != ' ' && i + 1 < sizeof word; i++) {
-                char ch = escape->label[i];
-                word[i] = (i && ch >= 'A' && ch <= 'Z') ? (char)(ch - 'A' + 'a') : ch;
-            }
-            word[i] = 0;
+        // Beside the screen's own back button when it's on screen with a label (the
+        // button names the action; the ○ goes next to it); else "○ Back" near the bottom.
+        if (escape->label[0] && escape->x >= 0 && escape->y >= 0 && escape->x + escape->w <= frameW_ &&
+            escape->y + escape->h <= frameH_) {
+            overlay_.back = 1;
+            overlay_.bx = escape->x; overlay_.by = escape->y; overlay_.bw = escape->w; overlay_.bh = escape->h;
+            prompt(kPadCircle, "");
+        } else {
+            prompt(kPadCircle, "Back");
         }
-        prompt(kPadCircle, word);
     }
 }
 

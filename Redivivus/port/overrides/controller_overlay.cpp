@@ -240,7 +240,7 @@ struct Strip {
         for (int i = 0; i < n; i++) {
             widen(p[i].label, text[i], 24);
             widths[i] = hs_ov_text_width(text[i]);
-            total += 2 * kGlyphR + 2 + kGap + widths[i] + (i ? kSpacing : 0);
+            total += 2 * kGlyphR + 2 + (widths[i] ? kGap + widths[i] : 0) + (i ? kSpacing : 0);
         }
     }
     void draw(const hs_overlay_prompt* p, int x, int y0) {
@@ -252,7 +252,9 @@ struct Strip {
         int cy = y0 + kStripH / 2;
         for (int i = 0; i < n; i++) {
             if (i) x += kSpacing;
-            x += glyph(p[i].buttons, x + kGlyphR, cy) + kGap;
+            x += glyph(p[i].buttons, x + kGlyphR, cy);
+            if (!widths[i]) continue;  // a glyph alone, beside a button that names the action
+            x += kGap;
             hs_ov_text(text[i], x + 1, cy + 8, kTextShadow, 0);  // y is the text's baseline
             hs_ov_text(text[i], x, cy + 7, kTextGold, 0);
             x += widths[i];
@@ -270,6 +272,27 @@ bool clear_at(const hs_overlay& o, int x, int y0, int w, int skipX, int skipY) {
             return false;
     }
     return true;
+}
+
+// A strip beside the rect (x, y, w, h): right, else left, below, above; the first place
+// on screen and clear of the other controls (else the right, pulled onto the screen).
+// A figure's strip goes below past its ground glow; a captioned box's above its caption.
+void place_beside(const hs_overlay& o, int x, int y, int w, int h, int ground, int caption, Strip& s,
+                  const hs_overlay_prompt* p) {
+    const int off = 8 + kStripPad;
+    int midY = y + h / 2 - kStripH / 2;
+    int below = ground ? y + h + 70 : y + h + 8;
+    int top = y - 8 - kStripH - (caption ? 18 : 0);
+    int cx = x + w / 2 - s.total / 2;
+    int cands[7][2] = {{x + w + off, midY}, {x - off - s.total, midY}, {cx, below}, {cx, top},
+                       {cx, top - 20},       {cx, top - 40},             {cx, top - 60}};
+    int pick = -1;
+    for (int c = 0; c < 7 && pick < 0; c++)
+        if (clear_at(o, cands[c][0], cands[c][1], s.total, x, y)) pick = c;
+    int sx = pick < 0 ? cands[0][0] : cands[pick][0], sy = pick < 0 ? cands[0][1] : cands[pick][1];
+    if (sx + s.total + kStripPad > hs_ov_w) sx = hs_ov_w - s.total - kStripPad;
+    if (sx - kStripPad < 0) sx = kStripPad;
+    s.draw(p, sx, sy);
 }
 
 void draw() {
@@ -294,36 +317,21 @@ void draw() {
         }
     }
 
-    // What the focused control does, beside it: right, else left, below, above; the
-    // first place that's on screen and clear of the other controls (else the right).
+    // What the focused control does, beside it.
     if (o.focus && o.focus_prompts > 0) {
         Strip s;
         s.measure(o.focus_prompt, o.focus_prompts);
-        const int off = 8 + kStripPad;
-        int midY = o.fy + o.fh / 2 - kStripH / 2;
-        int below = o.focus_ground ? o.fy + o.fh + 70 : o.fy + o.fh + 8;  // a figure: past the glow
-        int top = o.fy - 8 - kStripH - (o.focus_caption ? 18 : 0);  // above it, clear of a caption
-        int cands[7][2] = {{o.fx + o.fw + off, midY},
-                           {o.fx - off - s.total, midY},
-                           {o.fx + o.fw / 2 - s.total / 2, below},
-                           {o.fx + o.fw / 2 - s.total / 2, top},
-                           {o.fx + o.fw / 2 - s.total / 2, top - 20},
-                           {o.fx + o.fw / 2 - s.total / 2, top - 40},
-                           {o.fx + o.fw / 2 - s.total / 2, top - 60}};
-        int pick = -1;
-        for (int c = 0; c < 7 && pick < 0; c++)
-            if (clear_at(o, cands[c][0], cands[c][1], s.total, o.fx, o.fy)) pick = c;
-        int sx = pick < 0 ? cands[0][0] : cands[pick][0], sy = pick < 0 ? cands[0][1] : cands[pick][1];
-        // Nowhere clear: at least on screen.
-        if (sx + s.total + kStripPad > hs_ov_w) sx = hs_ov_w - s.total - kStripPad;
-        if (sx - kStripPad < 0) sx = kStripPad;
-        s.draw(o.focus_prompt, sx, sy);
+        place_beside(o, o.fx, o.fy, o.fw, o.fh, o.focus_ground, o.focus_caption, s, o.focus_prompt);
     }
 
     // The screen's own prompts (back), near the bottom edge inside a TV's overscan:
     // right-aligned, else centred, else left-aligned, at the lowest height clear of
     // the controls, rising 10 pixels at a time; where nothing is clear, the bottom right.
-    if (o.prompts > 0) {
+    if (o.prompts > 0 && o.back) {
+        Strip s;
+        s.measure(o.prompt, o.prompts);
+        place_beside(o, o.bx, o.by, o.bw, o.bh, 0, 0, s, o.prompt);
+    } else if (o.prompts > 0) {
         Strip s;
         s.measure(o.prompt, o.prompts);
         const int margin = 24;

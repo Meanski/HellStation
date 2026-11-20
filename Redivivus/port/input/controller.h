@@ -93,7 +93,8 @@ private:
     const void* focus_ = nullptr;    // the focused control (identity only)
     bool cursorFree_ = false;        // the right stick moved the cursor: show it, drop the frame
     hs_overlay overlay_ = {};        // built each frame, handed to the game's draw
-    bool usable_[64] = {};           // front end: which of this frame's controls can take the focus
+    bool usable_[64] = {};
+    int frameW_ = 0, frameH_ = 0;    // the frame the controls were read in           // front end: which of this frame's controls can take the focus
     Action repeatDir_ = kActNone;    // the held direction and how long it's been held
     unsigned repeatFrames_ = 0;
     static constexpr unsigned kQueue = 32;

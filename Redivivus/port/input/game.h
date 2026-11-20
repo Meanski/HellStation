@@ -75,7 +75,9 @@ typedef struct hs_overlay {
     int hide_cursor;         // keep the game's mouse cursor hidden (the pad has the focus)
     int focus_prompts;       // prompts drawn beside the focus frame (what it does)
     hs_overlay_prompt focus_prompt[HS_OVERLAY_PROMPTS];
-    int prompts;             // the screen's prompts (back), near the bottom edge; 0 for none
+    int back;                // the screen's prompts sit beside its back button at (bx, by, bw, bh)
+    int bx, by, bw, bh;      // (labelled already, so glyphs only), else near the bottom edge
+    int prompts;             // the screen's prompts (back); 0 for none
     hs_overlay_prompt prompt[HS_OVERLAY_PROMPTS];
     int avoid;               // rects the bar must not cover (the screen's controls), top-left
     struct { int x, y, w, h; } avoid_rect[HS_OVERLAY_AVOID];
