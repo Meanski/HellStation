@@ -89,7 +89,7 @@ Design, default layout and a six-step plan with exit criteria: [controller.md](c
 Steps 1 (groundwork) and 2 (front-end menus by focus) are done, and the front end has an
 overlay the owner approved in PCSX2 on 2026-11-21: the focused button lights up with a fire
 glow, class portraits get a glow on the ground at their feet, `✕ Select` / `✕ Play` sits
-beside the focus, `○ Exit` in a corner (`overrides/controller_overlay.cpp`, a wrap on
+beside the focus, ○ beside the screen's EXIT button (`overrides/controller_overlay.cpp`, a wrap on
 `D2GFX_EndScene`). **Read controller.md's "Visual style" before drawing anything**: the owner
 wants everything to look native to Diablo II (light the game's pixels, the game's font and gold,
 prompts inline beside what they act on), never boxes or a legend bar.

@@ -1198,3 +1198,6 @@ owner in PCSX2; menus still 40 ms a frame on the PS2.**
 - Checked: Linux frames of the main menu, character select, character create, name entry and the
   name-taken popup; new character -> town and load save -> town on pad steps; PCSX2 with the
   owner's save through the difficulty prompt (focus, ○ back out, Nightmare/Normal).
+- Follow-up (owner): ○ now sits beside the screen's own back button (EXIT, CANCEL) as a symbol
+  alone; `○ Back` near the bottom edge only where the back button has no label or is off screen
+  (the difficulty prompt).
