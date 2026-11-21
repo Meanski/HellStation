@@ -1244,7 +1244,8 @@ first cut. Built on the proposed design's defaults while the owner's four decisi
   its icon; □ over an icon bound it to slot 1 (`hotkey 0 bound`); holding L1 shows the second set's
   icons above the right skill (`L1+□`, `L1+R1`, `L1+R2`, the owner's own F-key bindings). In the
   Black Marsh □ cast slot 1 (Attack, right hand) at the soft target, L1+R2 cast slot 10 (skill 43),
-  L1+○ logged its slot as empty. L1 pressed in the same frame as the button counts as set 1.
+  L1+○ logged its slot as empty. (L1 in the same frame as the button is set 2 too: the bindings
+  read the held buttons; a first try that logged nothing was a live step that never arrived.)
 - UBSan (`PAD=1 tools/port/sanitize-sweep.sh`, Linux at 640x480): waypoint, 3 fight rounds, 10
   panel focus moves, 0 reports.
 - Stash and vendor on the PS2: ✕ on the stash opens it; □ moves the focused bag item to the
