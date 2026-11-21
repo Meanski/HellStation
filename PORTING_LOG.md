@@ -1240,7 +1240,13 @@ first cut. Built on the proposed design's defaults while the owner's four decisi
   under a skeleton in the Black Marsh), `docs/devlog/2026-11-21-pad-inventory.png` (Select's
   panels: L1/R1 panel names, the focused boots with `✕ Take off`), `docs/devlog/2026-11-21-pad-loot.png`
   (the targeted gold's label after a fight).
-- Not checked yet: using and binding skill slots (Linux frames show the skill popup opened by
-  L1+L2 with the slot glyphs beside the focus; no script has bound or cast one), the stash/cube/vendor quick moves on
+- Skill slots on the PS2: L1+L2 opens the game's skill list with each bound hotkey's pad glyph on
+  its icon; □ over an icon bound it to slot 1 (`hotkey 0 bound`); holding L1 shows the second set's
+  icons above the right skill (`L1+□`, `L1+R1`, `L1+R2`, the owner's own F-key bindings). In the
+  Black Marsh □ cast slot 1 (Attack, right hand) at the soft target, L1+R2 cast slot 10 (skill 43),
+  L1+○ logged its slot as empty. L1 pressed in the same frame as the button counts as set 1.
+- UBSan (`PAD=1 tools/port/sanitize-sweep.sh`, Linux at 640x480): waypoint, 3 fight rounds, 10
+  panel focus moves, 0 reports.
+- Not checked yet: the stash/cube/vendor quick moves on
   the PS2, the skill tree's ✕ Learn with points to spend, a real DualShock 2 (feel: stick dead
   zones, target stickiness, glow brightness).

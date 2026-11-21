@@ -357,7 +357,7 @@ Starting values; the owner tunes them on a real pad. Every entry is rebindable.
    PS2 (`tools/port/paddrive.py`).
 4. **Skill slots with glyphs, belt, L2 swap, panel wheel / hotkeys.** First cut 2026-11-21:
    slots are the game's skill hotkeys, bound from the skill popup (L1+L2); belt glyphs; L2 swap;
-   Select and L1/R1 for the panels. Casting a slot isn't checked on the PS2 yet.
+   Select and L1/R1 for the panels. Binding and casting checked on the PS2 2026-11-21.
 5. **Panels**: inventory/stash/cube/vendor cell hopping and quick move, skill tree, waypoint list,
    NPC menus, character stats. First cut 2026-11-21: inventory, body slots, skill tree, skill
    popup, waypoint list and NPC menus by pad on the PS2; stash/cube/vendor and the character
