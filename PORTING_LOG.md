@@ -1264,3 +1264,28 @@ first cut. Built on the proposed design's defaults while the owner's four decisi
 - Not checked yet: the cube on
   the PS2, the skill tree's ✕ Learn with points to spend, a real DualShock 2 (feel: stick dead
   zones, target stickiness, glow brightness).
+
+## 2026-11-21: magic item names were "%1 %2" on the PS2 (va_list)
+
+**In short: two generated wide-string formatters read their `...` arguments as if `va_list`
+were a pointer into the x86 stack, which the EE's ABI doesn't give them, so every magic item
+name on the PS2 came out as the bare format ("%1 %2"). Hand-written replacements read the
+arguments with `va_arg`; the charm that showed "%1 %2" now reads "Stout Small Charm of Good
+Luck" (PCSX2, the owner's save).**
+
+- Found while buying from Gheed by pad: the Buy box and the tooltips of a magic claw and a grand
+  charm showed `%1 %2`. A probe on `where` printed the formats: string 0x6b2 (magic item name)
+  is `%0 %1 %2`, 0x6b0/0x6b1 `%0 %1`, 0x2769 `%0`: positional, filled by D2Client's own
+  `wsprintf` (UI/Inv.cpp; built as `wsprintfA` by the platform header) through
+  `INV_SubstituteFormatToken`.
+- Both `D2Client::UI::Inv::wsprintf` and `D2Lang::Unicode::UNISYS::UNICODE_FormatWideString` take
+  their arguments as `*(uint16_t**)__va`, then `ppArgCur[1]`: MSVC x86's va_list. On i686 Linux
+  the same layout holds, so only the PS2 was wrong. `UNICODE_FormatWideString` feeds the death
+  message, the gold prompts and some stat lines (ui.cpp), and D2Launch's character-select
+  expiry text. A grep of `Source/` and `3rdparty/` finds no other `__va` dereference.
+- Fix: `overrides/varargs_format.cpp` (weakened and replaced in `cmake/port.cmake`), same
+  behaviour including the quirks (every %-spec takes an argument; a null or empty `%s` ends
+  the formatting). Upstream: a generator report (variadic bodies that dereference `__va`).
+- One run crashed at character select (EE jump to 0 after the save folder was read) on the first
+  boot of this build; the next boot of the same ELF went through and the item names were right.
+  Not reproduced since; noted in case it is this change.

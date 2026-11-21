@@ -15,6 +15,10 @@ only (PORTING_LOG, "playing in game by pad"; `tools/port/paddrive.py`). Built on
 design's defaults: **the owner's four decisions (controller.md, "For the owner to decide")
 are still open**, and the feel needs a real pad.
 
+**2026-11-21 (late): magic item names were `%1 %2` on the PS2**: two generated formatters read
+`va_list` as an x86 stack pointer; replaced (`overrides/varargs_format.cpp`, PORTING_LOG; an
+upstream draft in `docs/port/upstream/`).
+
 **2026-11-21: the menus are done by pad, with a native-looking overlay the owner approved.**
 
 **2026-11-20 (end of day): next is the controller system** (see "Next", item 0). The day also
@@ -102,8 +106,7 @@ prompts inline beside what they act on), never boxes or a legend bar.
 
 **Steps 3-5 have a first cut (2026-11-21 evening); step 3's exit check passes on the PS2.**
 Skill slots bind and cast on the PS2; stash and vendor work by pad. Open: the cube, a vendor's
-repair/gamble buttons, the character panel's stat buttons, magic item names showing `%1 %2`
-(PORTING_LOG, not the controller's), then step 6 (rebinding, SDL GameController, a per-character sidecar if
+repair/gamble buttons, the character panel's stat buttons, then step 6 (rebinding, SDL GameController, a per-character sidecar if
 the game's own hotkeys aren't enough). **Research done 2026-11-21; design proposed** (controller.md, "In-game: what
 the console Diablos did" and "In-game design (proposed)"). The research covered: how Diablo II: Resurrected on console (the main reference), Diablo on the PS1 and
 Diablo III on Switch handle targeting and its ground marker, skills on buttons, the belt,
