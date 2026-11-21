@@ -60,7 +60,7 @@ constexpr uint32_t kRgb[kColourCount] = {0xE8C060, 0x806020, 0x141210, 0x707070,
 uint8_t g_pal[kColourCount];
 // Per-pixel tables, rebuilt when the palette changes: each maps a palette entry to the
 // entry nearest a lighter or tinted version of it.
-enum Lut { kLighten, kGlow1, kGlow2, kGlow3, kShade1, kShade2, kLutCount };
+enum Lut { kLighten, kGlow1, kGlow2, kGlow3, kShade1, kShade2, kEmber1, kEmber2, kEmber3, kGold1, kGold2, kGold3, kLutCount };
 uint8_t g_lut[kLutCount][256];
 uint32_t g_paletteSum = 0xFFFFFFFFu;
 
@@ -93,6 +93,13 @@ void pick_colours() {
         for (int k = 0; k < 3; k++) {
             int a = glow[k];
             g_lut[kGlow1 + k][i] = nearest(r + ((fr - r) * a >> 8), g + ((fg - g) * a >> 8), b + ((fb - b) * a >> 8));
+        }
+        // The ground glows: ember red under a monster, warm gold under something to use.
+        const int er = 0xFF, eg = 0x30, eb = 0x10, gr = 0xFF, gg = 0xC8, gb = 0x60;
+        for (int k = 0; k < 3; k++) {
+            int a = glow[k] + (k == 0 ? 30 : 10);
+            g_lut[kEmber1 + k][i] = nearest(r + ((er - r) * a >> 8), g + ((eg - g) * a >> 8), b + ((eb - b) * a >> 8));
+            g_lut[kGold1 + k][i] = nearest(r + ((gr - r) * a >> 8), g + ((gg - g) * a >> 8), b + ((gb - b) * a >> 8));
         }
         g_lut[kShade1][i] = nearest(r * 3 / 4, g * 3 / 4, b * 3 / 4);
         g_lut[kShade2][i] = nearest(r / 2, g / 2, b / 2);
@@ -153,9 +160,42 @@ void line(int x0, int y0, int x1, int y1, int t, Colour c) {  // t x t pen
 constexpr int kGlyphR = 12;  // a face button: a dark disc with a grey rim, the symbol in its colour
 constexpr uint32_t kDpad = kPadUp | kPadDown | kPadLeft | kPadRight;
 
-// Draws a button glyph centred on (cx, cy); returns its width.
-int glyph(uint32_t buttons, int cx, int cy) {
-    const int r = kGlyphR;
+void widen(const char* in, uint16_t* out, size_t n);
+constexpr int kFont8 = 0;  // D2Win's small font, for a shoulder button's name inside its gem
+
+// A shoulder or system button's name ("R1"), or null for a face button / the D-pad.
+const char* button_name(uint32_t b) {
+    if (b & kPadL1) return "L1";
+    if (b & kPadR1) return "R1";
+    if (b & kPadL2) return "L2";
+    if (b & kPadR2) return "R2";
+    if (b & kPadL3) return "L3";
+    if (b & kPadR3) return "R3";
+    if (b & kPadStart) return "START";
+    if (b & kPadSelect) return "SELECT";
+    return nullptr;
+}
+
+// Draws a button glyph of radius r centred on (cx, cy); returns its width.
+int glyph(uint32_t buttons, int cx, int cy, int r = kGlyphR) {
+    uint32_t dir = buttons & kDpad;
+    if (dir && !(buttons & ~kDpad) && !(dir & (dir - 1))) {
+        // One D-pad direction: a dark gem in gold with a gold arrow pointing that way.
+        disc(cx, cy, 0, r, kDisc);
+        disc(cx, cy, r - 1, r, kGoldDark);
+        disc(cx, cy, r - 2, r - 2, kGold);
+        int a = r * 6 / 10;
+        for (int i = 0; i <= a; i++) {  // a filled triangle, tip at distance a from the centre
+            int half = i * 2 / 3 + (i ? 0 : 0);
+            for (int j = -half; j <= half; j++) {
+                int along = -a + i + a / 3, across = j;  // tip first
+                int x = dir == kPadLeft ? along : dir == kPadRight ? -along : across;
+                int y = dir == kPadUp ? along : dir == kPadDown ? -along : across;
+                px(cx + x, cy + y, kGold);
+            }
+        }
+        return 2 * r + 1;
+    }
     if (buttons && !(buttons & ~kDpad)) {
         // A D-pad cross; the arms named are lit.
         const int a = r / 3, l = r;
@@ -169,11 +209,32 @@ int glyph(uint32_t buttons, int cx, int cy) {
         fill(cx - a, cy - a, cx + a + 1, cy + a + 1, off);
         return 2 * r + 2;
     }
+    // A shoulder or system button: a dark gold-rimmed pill with its name in it.
+    if (const char* name = button_name(buttons)) {
+        uint16_t text[8];
+        widen(name, text, 8);
+        int prev = hs_ov_font(kFont8);
+        int tw = hs_ov_text_width(text), half = tw / 2 + r / 2 + 1;
+        if (half < r) half = r;
+        for (int dx = -half + r; dx <= half - r; dx++) disc(cx + dx, cy, 0, r, kDisc);
+        for (int dx = -half + r; dx <= half - r; dx++) {
+            px(cx + dx, cy - r, kGoldDark);
+            px(cx + dx, cy + r, kGoldDark);
+            px(cx + dx, cy - r + 1, kGold);
+            px(cx + dx, cy + r - 1, kGold);
+        }
+        disc(cx - half + r, cy, r - 1, r, kGoldDark);
+        disc(cx + half - r, cy, r - 1, r, kGoldDark);
+        for (int dx = -half + r; dx <= half - r; dx++) disc(cx + dx, cy, 0, r - 2, kDisc);
+        hs_ov_text(text, cx - tw / 2, cy + 4, kTextGold, 0);
+        hs_ov_font(prev);
+        return 2 * half + 1;
+    }
     // A dark gem set in gold, like the gems at the ends of the game's buttons.
     disc(cx, cy, 0, r, kDisc);
     disc(cx, cy, r - 1, r, kGoldDark);
     disc(cx, cy, r - 2, r - 2, kGold);
-    const int s = 5;  // the symbol's half size
+    const int s = r * 5 / 12;  // the symbol's half size
     if (buttons & kPadCross) {
         line(cx - s, cy - s, cx + s, cy + s, 3, kBlue);
         line(cx - s, cy + s, cx + s, cy - s, 3, kBlue);
@@ -185,9 +246,6 @@ int glyph(uint32_t buttons, int cx, int cy) {
         line(cx - s - 1, cy + s - 1, cx + s + 1, cy + s - 1, 2, kGreen);
     } else if (buttons & kPadSquare) {
         frame(cx - s, cy - s, 2 * s + 1, 2 * s + 1, 2, kPink);
-    } else {
-        // Shoulder and system buttons: a pill with the button's name in the label instead.
-        disc(cx, cy, 0, 3, kWhite);
     }
     return 2 * r + 1;
 }
@@ -201,7 +259,7 @@ void widen(const char* in, uint16_t* out, size_t n) {
 // A glow on the ground centred on (cx, cy): an ellipse (radii rx, ry, the isometric
 // 2:1 or flatter) strongest in the middle, fading out in three steps. The same mark
 // the world's soft targeting will put under its target (docs/port/controller.md).
-void ground_glow(int cx, int cy, int rx, int ry) {
+void ground_glow(int cx, int cy, int rx, int ry, Lut strong = kGlow1) {
     if (rx <= 0 || ry <= 0) return;
     for (int y = -ry; y <= ry; y++) {
         int py = cy + y;
@@ -221,7 +279,7 @@ void ground_glow(int cx, int cy, int rx, int ry) {
             int step = level >> 8, frac = (level & 255) >> 4;
             if (frac > kBayer[(py & 3) * 4 + (px & 3)]) step++;
             if (step <= 0) continue;
-            Lut t = step >= 3 ? kGlow1 : step == 2 ? kGlow2 : kGlow3;
+            Lut t = (Lut)(strong + (step >= 3 ? 0 : step == 2 ? 1 : 2));
             row[px] = g_lut[t][row[px]];
         }
     }
@@ -229,32 +287,57 @@ void ground_glow(int cx, int cy, int rx, int ry) {
 
 constexpr int kStripH = 32, kStripPad = 10, kGap = 7, kSpacing = 22;
 
+// A glyph's width at radius r (a named button's pill is as wide as its name).
+int glyph_width(uint32_t buttons, int r) {
+    if (buttons && !(buttons & ~kDpad)) return 2 * r + 2;
+    if (const char* name = button_name(buttons)) {
+        uint16_t text[8];
+        widen(name, text, 8);
+        int prev = hs_ov_font(kFont8);
+        int tw = hs_ov_text_width(text), half = tw / 2 + r / 2 + 1;
+        hs_ov_font(prev);
+        if (half < r) half = r;
+        return 2 * half + 1;
+    }
+    return 2 * r + 1;
+}
+
 // A strip of prompts: measured, then drawn at (x, y0), top-left of its text area.
+// small: the in-game size (a 640x480 frame), else the front end's (800x600).
 struct Strip {
     uint16_t text[HS_OVERLAY_PROMPTS][24];
-    int widths[HS_OVERLAY_PROMPTS];
+    int widths[HS_OVERLAY_PROMPTS], gw[HS_OVERLAY_PROMPTS];
     int n = 0, total = 0;
+    int r = kGlyphR, h = kStripH, gap = kGap, spacing = kSpacing;
+    explicit Strip(bool small = false) {
+        if (small) { r = 9; h = 24; gap = 5; spacing = 14; }
+    }
     void measure(const hs_overlay_prompt* p, int count) {
         n = count > HS_OVERLAY_PROMPTS ? HS_OVERLAY_PROMPTS : count;
         total = 0;
         for (int i = 0; i < n; i++) {
             widen(p[i].label, text[i], 24);
-            widths[i] = hs_ov_text_width(text[i]);
-            total += 2 * kGlyphR + 2 + (widths[i] ? kGap + widths[i] : 0) + (i ? kSpacing : 0);
+            widths[i] = p[i].label[0] ? hs_ov_text_width(text[i]) : 0;
+            gw[i] = glyph_width(p[i].buttons, r);
+            total += gw[i] + (widths[i] ? gap + widths[i] : 0) + (i ? spacing : 0);
         }
     }
-    void draw(const hs_overlay_prompt* p, int x, int y0) {
+    void draw(const hs_overlay_prompt* p, int x, int y0, bool shade = true) {
         // No panel: a soft shadow that fades out at the ends, so the words read on any art.
-        int x0 = x - kStripPad, x1 = x + total + kStripPad, y1 = y0 + kStripH;
-        remap(x0 + 12, y0 + 4, x1 - 12, y1 - 4, kShade2);
-        remap(x0 + 4, y0 + 6, x0 + 12, y1 - 6, kShade1);
-        remap(x1 - 12, y0 + 6, x1 - 4, y1 - 6, kShade1);
-        int cy = y0 + kStripH / 2;
+        int pad = h * 10 / 32;
+        int x0 = x - pad, x1 = x + total + pad, y1 = y0 + h;
+        if (shade) {
+            remap(x0 + 12, y0 + 4, x1 - 12, y1 - 4, kShade2);
+            remap(x0 + 4, y0 + 6, x0 + 12, y1 - 6, kShade1);
+            remap(x1 - 12, y0 + 6, x1 - 4, y1 - 6, kShade1);
+        }
+        int cy = y0 + h / 2;
         for (int i = 0; i < n; i++) {
-            if (i) x += kSpacing;
-            x += glyph(p[i].buttons, x + kGlyphR, cy);
+            if (i) x += spacing;
+            glyph(p[i].buttons, x + gw[i] / 2, cy, r);
+            x += gw[i];
             if (!widths[i]) continue;  // a glyph alone, beside a button that names the action
-            x += kGap;
+            x += gap;
             hs_ov_text(text[i], x + 1, cy + 8, kTextShadow, 0);  // y is the text's baseline
             hs_ov_text(text[i], x, cy + 7, kTextGold, 0);
             x += widths[i];
@@ -295,12 +378,98 @@ void place_beside(const hs_overlay& o, int x, int y, int w, int h, int ground, i
     s.draw(p, sx, sy);
 }
 
+// In game: a strip below the rect (x, y, w, h), else above it, kept on screen.
+void place_below(int x, int y, int w, int h, Strip& s, const hs_overlay_prompt* p) {
+    int sx = x + w / 2 - s.total / 2, sy = y + h + 4;
+    if (sy + s.h > hs_ov_h - 2) sy = y - 4 - s.h;
+    if (sx + s.total + 8 > hs_ov_w) sx = hs_ov_w - s.total - 8;
+    if (sx < 8) sx = 8;
+    if (sy < 2) sy = 2;
+    s.draw(p, sx, sy);
+}
+
+// The in-game marks: the target's ground glow, the skill tray, the hotkey glyphs on
+// skill icons, and glyphs or labelled strips at fixed points (belt, panel tabs).
+void draw_game(const hs_overlay& o) {
+    if (o.ground) ground_glow(o.gx, o.gy, o.grx, o.gry, o.ground_hostile ? kEmber1 : kGold1);
+    // The tray: the game's own skill icons, 48 pixels each, right-aligned at (tx, ty).
+    for (int i = 0; i < o.tray && i < 5; i++) {
+        int x = o.tx - (o.tray - i) * 50;
+        // A soft shade under each so the icons read over the scene.
+        remap(x - 1, o.ty - 49, x + 49, o.ty + 1, kShade1);
+        hs_game_draw_hotkey_icon(o.tray_slot[i], x, o.ty);
+    }
+    // Hotkey labels the game drew this frame (the HUD's skill icons, the popup, the
+    // tray) become the button that uses the slot.
+    hs_hotkey_mark m[HS_HOTKEY_MARKS];
+    int nm = hs_game_take_hotkey_marks(m, HS_HOTKEY_MARKS);
+    if (o.hotkey_glyphs) {
+        for (int i = 0; i < nm; i++) {
+            if (m[i].slot < 0 || m[i].slot >= HS_PAD_SLOTS || !o.slot_buttons[m[i].slot]) continue;
+            uint32_t b = o.slot_buttons[m[i].slot];
+            int w = glyph_width(b & ~(uint32_t)kPadL1, 8);
+            int cx = m[i].x + 13 - w / 2, cy = m[i].y - 5;  // the label's right edge was x + 13
+            if (b & kPadL1) {  // the second set: a small L1 pill beside the button
+                int lw = glyph_width(kPadL1, 7);
+                glyph(kPadL1, cx - w / 2 - lw / 2 + 1, cy, 7);
+            }
+            glyph(b & ~(uint32_t)kPadL1, cx, cy, 8);
+        }
+    }
+    for (int i = 0; i < o.marks && i < HS_OVERLAY_MARKS; i++) {
+        const auto& k = o.mark[i];
+        int r = k.small ? 8 : kGlyphR;
+        if (k.label[0]) {
+            Strip s(true);
+            hs_overlay_prompt p;
+            p.buttons = k.buttons;
+            std::memcpy(p.label, k.label, sizeof p.label);
+            s.measure(&p, 1);
+            int x = k.center == 2 ? k.x - s.total : k.center ? k.x - s.total / 2 : k.x;
+            s.draw(&p, x, k.y - s.h / 2);
+            continue;
+        }
+        int w = glyph_width(k.buttons, r);
+        glyph(k.buttons, k.x, k.y, r);
+        if (k.dim) remap(k.x - w / 2 - 1, k.y - r - 1, k.x + w / 2 + 2, k.y + r + 2, kShade2);
+    }
+}
+
 void draw() {
     if (!hs_ov_bits || hs_ov_w <= 0 || hs_ov_h <= 0) return;
     const hs_overlay& o = g_overlay;
-    if (!o.focus && !o.prompts && !o.focus_prompts) return;
+    if (!o.focus && !o.prompts && !o.focus_prompts && !o.ground && !o.marks && !o.tray && !o.hotkey_glyphs) {
+        hs_hotkey_mark m[HS_HOTKEY_MARKS];
+        hs_game_take_hotkey_marks(m, HS_HOTKEY_MARKS);
+        return;
+    }
     pick_colours();
     int prev = hs_ov_font(kFont16);
+    if (o.small) {
+        // In game: the panels' focus is lit like a menu button, its prompts below it.
+        draw_game(o);
+        if (o.focus) {
+            remap(o.fx, o.fy, o.fx + o.fw, o.fy + o.fh, kLighten);
+            for (int r = 0; r < 3; r++) {
+                int d = 2 * r;
+                remap_ring(o.fx - d - 2, o.fy - d - 2, o.fx + o.fw + d + 2, o.fy + o.fh + d + 2, 2, (Lut)(kGlow1 + r));
+            }
+            if (o.focus_prompts > 0) {
+                Strip s(true);
+                s.measure(o.focus_prompt, o.focus_prompts);
+                place_below(o.fx, o.fy, o.fw, o.fh, s, o.focus_prompt);
+            }
+        }
+        if (o.prompts > 0) {
+            // The screen's prompts: beside its back button if given, else bottom centre.
+            Strip s(true);
+            s.measure(o.prompt, o.prompts);
+            if (o.back) place_below(o.bx, o.by, o.bw, o.bh, s, o.prompt);
+            else s.draw(o.prompt, (hs_ov_w - s.total) / 2, hs_ov_h - 48 - s.h - 6);
+        }
+        hs_ov_font(prev);
+        return;
+    }
 
     if (o.focus) {
         // The control lights up as if a torch were held to it, and a fire-coloured glow

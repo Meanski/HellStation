@@ -1,0 +1,58 @@
+# Controller step 3-5 check (docs/port/controller.md, "In-game design"): load the first
+# saved character by pad, then in the Rogue Encampment walk with the left stick, let the
+# soft target settle, open the panels with Select, hop the inventory, page the panels
+# with L1/R1, open the skill list with L1+L2, and close everything. Needs a saved
+# character (run rogue-encampment.txt first). Frames: run-linux.sh --frames.
+600  pad cross          # SINGLE PLAYER
+602  pad none
+1000 pad cross          # play the first character
+1002 pad none
+1600 context            # town
+1620 where
+# Walk: up-right, then down-left, with the stick.
+1640 pad none 90 -90
+1700 pad none
+1710 context
+1720 pad none -90 90
+1780 pad none
+1790 where
+# Face the waypoint side and let the target settle; L1 shows the skill tray.
+1800 pad none 0 -60
+1804 pad none
+1810 pad l1
+1840 pad none
+# The panels: inventory and character, hop the bag, page to the skill tree and back.
+1860 pad select
+1862 pad none
+1900 context
+1910 pad right
+1912 pad none
+1920 pad down
+1922 pad none
+1930 pad left
+1932 pad none
+1950 pad r1             # skills
+1952 pad none
+1990 context
+2000 pad down
+2002 pad none
+2020 pad l1             # back to the inventory
+2022 pad none
+2060 pad circle         # close
+2062 pad none
+# The skill list (L1+L2), the first icon, then close it.
+2100 pad l1
+2102 pad l1+l2
+2104 pad none
+2140 context
+2150 pad right
+2152 pad none
+2170 pad start
+2172 pad none
+# The game menu by pad, and back.
+2200 pad start
+2202 pad none
+2230 context
+2240 pad circle
+2242 pad none
+2300 quit

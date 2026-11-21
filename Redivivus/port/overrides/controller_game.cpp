@@ -42,6 +42,7 @@ extern void* hs_cg_forms __asm__("_ZN5D2Win3Src9D2WinMain10pFormsListE");
 extern void* hs_cg_modal __asm__("_ZN5D2Win3Src9D2WinMain10pFormImageE");
 extern int32_t hs_cg_ui_flags[HS_PANEL_COUNT] __asm__("_ZN8D2Client2UI4Draw15GFX_bShowUIFlagE");
 void hs_debug_where(void);  // overrides/debug_where.cpp
+HS_CC uint32_t hs_cg_border(void) __asm__("_ZN8D2Client2UI4Path20DRAW_GetTypeOfBorderEv");
 HS_CC int hs_cg_charlist_click(void*) __asm__("_ZN8D2Launch7CharSel27CHARSEL_HandleCharListClickEP12D2ControlMsg");
 HS_CC int hs_cg_charsel_scroll(void*) __asm__("_ZN8D2Launch7CharSel33MAINMENU_CharSelScrollbarCallbackEP13D2ControlStrc");
 extern void* hs_cg_charsel_slots[8] __asm__("hs_D2Launch_gaCharSelScreenSlotControls");
@@ -75,6 +76,7 @@ extern "C" void hs_game_read_view(hs_game_view* out) {
     for (const void* c = active_list(); c && n < 1000; c = field<const void*>(c, kNext)) n++;
     out->controls = n;
     if (out->in_game) {
+        out->npc_talk = hs_cg_border() == 3;
         for (int i = 0; i < HS_PANEL_COUNT; i++) {
             if (!hs_cg_ui_flags[i]) continue;
             if (i < 32) out->panels |= 1u << i;

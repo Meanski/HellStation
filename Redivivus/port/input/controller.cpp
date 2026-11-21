@@ -26,8 +26,8 @@ const char* action_name(Action a) {
     static const char* const kNames[kActCount] = {
         "none", "up", "down", "left", "right", "confirm", "back", "tabprev", "tabnext", "quickmove", "details",
         "closeall", "interact", "skill1", "skill2", "skill3", "skill4", "skill5", "skill6", "skill7", "skill8",
-        "rightskill", "swapweapons", "belt1", "belt2", "belt3", "belt4", "belt5", "belt6", "belt7", "belt8",
-        "togglerun", "showitems", "gamemenu", "panelwheel"};
+        "skill9", "skill10", "swapweapons", "assign", "belt1", "belt2", "belt3", "belt4", "feed1", "feed2",
+        "feed3", "feed4", "togglerun", "mapitems", "gamemenu", "panels", "drop"};
     return a < kActCount ? kNames[a] : "?";
 }
 
@@ -55,25 +55,21 @@ Bindings::Bindings() {
     bind(kFrontEnd, kPadCircle, kActBack);
     bind(kFrontEnd, kPadStart, kActBack);
 
-    // World: face buttons and R1 are skill slots, L1 held gives a second set.
+    // World: cross interacts, the other face buttons and R1/R2 are skill slots 1-5,
+    // L1 held gives slots 6-10; the D-pad is the belt's columns (left to right), with
+    // L1 a potion for the mercenary.
     modifier_[kWorld] = kPadL1;
-    bind(kWorld, kPadCross, kActInteract);
-    const uint32_t slots[4] = {kPadSquare, kPadCircle, kPadTriangle, kPadR1};
-    for (int i = 0; i < 4; i++) {
-        bind(kWorld, slots[i], (Action)(kActSkill1 + i));
-        bind(kWorld, slots[i], (Action)(kActSkill5 + i), true);
+    for (bool l2 : {false, true}) {
+        bind(kWorld, kPadCross, kActInteract, l2);
+        for (int i = 0; i < 5; i++) bind(kWorld, kSlotButtons[i], (Action)((l2 ? kActSkill6 : kActSkill1) + i), l2);
+        const uint32_t belt[4] = {kPadLeft, kPadUp, kPadRight, kPadDown};
+        for (int i = 0; i < 4; i++) bind(kWorld, belt[i], (Action)((l2 ? kActFeed1 : kActBelt1) + i), l2);
+        bind(kWorld, kPadL2, l2 ? kActAssign : kActSwapWeapons, l2);
+        bind(kWorld, kPadL3, kActToggleRun, l2);
+        bind(kWorld, kPadR3, kActMapItems, l2);
+        bind(kWorld, kPadStart, kActGameMenu, l2);
+        bind(kWorld, kPadSelect, kActPanels, l2);
     }
-    bind(kWorld, kPadR2, kActRightSkill);
-    bind(kWorld, kPadL2, kActSwapWeapons);
-    const uint32_t belt[4] = {kPadUp, kPadRight, kPadDown, kPadLeft};
-    for (int i = 0; i < 4; i++) {
-        bind(kWorld, belt[i], (Action)(kActBelt1 + i));
-        bind(kWorld, belt[i], (Action)(kActBelt5 + i), true);
-    }
-    bind(kWorld, kPadL3, kActToggleRun);
-    bind(kWorld, kPadR3, kActShowItems);
-    bind(kWorld, kPadStart, kActGameMenu);
-    bind(kWorld, kPadSelect, kActPanelWheel);
 
     // Panels: hop cells, act on them, switch tabs, close.
     bind(kPanel, kPadUp, kActUp);
@@ -87,6 +83,7 @@ Bindings::Bindings() {
     bind(kPanel, kPadL1, kActTabPrev);
     bind(kPanel, kPadR1, kActTabNext);
     bind(kPanel, kPadStart, kActCloseAll);
+    bind(kPanel, kPadR3, kActDrop);
 }
 
 uint64_t Bindings::actions(Group g, uint32_t buttons) const {
@@ -102,6 +99,11 @@ uint64_t Bindings::actions(Group g, uint32_t buttons) const {
 // ---- Controller -----------------------------------------------------------------
 
 bool Controller::consume(const hs_event& ev) {
+    // Mouse or keyboard input hands the game back to them until the pad moves again.
+    if ((ev.type == HS_EV_MOUSE_MOVE || ev.type == HS_EV_MOUSE_BUTTON || ev.type == HS_EV_KEY) && padActive_) {
+        padActive_ = false;
+        hs_log("pad: mouse/keyboard in use");
+    }
     if (ev.type == HS_EV_PAD) {
         set_scripted(ev);
         return true;
@@ -134,7 +136,7 @@ Context Controller::detect() const {
                                   HS_PANEL_NPCSHOP, HS_PANEL_QUEST, HS_PANEL_PARTY, HS_PANEL_WAYPOINT,
                                   HS_PANEL_PARTYMENU, HS_PANEL_STASH, HS_PANEL_CUBE, HS_PANEL_HELP, HS_PANEL_MERC};
     for (int p : kPanels) if (open(p)) return Context::Panel;
-    if (open(HS_PANEL_NPCMENU)) return Context::NpcDialog;
+    if (open(HS_PANEL_NPCMENU) || v.npc_talk) return Context::NpcDialog;
     return Context::World;
 }
 
@@ -189,10 +191,57 @@ void Controller::update(const PadState& hardware, int* x, int* y, int frameW, in
         cursorFree_ = false;
         if (mouse_.text_mode() && ctx != Context::None) mouse_.set_text_mode(false);
     }
+    frameW_ = frameW;
+    frameH_ = frameH;
+    frame_++;
+    if (ctx != Context::World) {
+        if (walking_ || leftHeld_ || rightHeld_ || altDown_) world_release();
+        hs_game_set_pad_select(0, -1, -1);
+        hs_game_hide_world_cursor(0);
+    }
+    if (ctx != Context::Panel) { pfKind_ = 0; panelFree_ = false; }
+    // Start+Select hands the game to the virtual mouse (and back), for anything the
+    // scheme doesn't cover yet.
+    constexpr uint32_t kBoth = kPadStart | kPadSelect;
+    if (ctx != Context::FrontEnd && ctx != Context::None && (buttons & kBoth) == kBoth &&
+        ((buttons & ~prevRaw_) & kBoth)) {
+        freeMouse_ = !freeMouse_;
+        hs_log("pad: %s", freeMouse_ ? "virtual mouse" : "controller scheme");
+        world_release();
+        actions_.pressed = 0;
+    }
+    if (pad.connected && !padActive_ &&
+        (buttons || pad.lx > 40 || pad.lx < -40 || pad.ly > 40 || pad.ly < -40 || pad.rx > 40 || pad.rx < -40 ||
+         pad.ry > 40 || pad.ry < -40)) {
+        padActive_ = true;
+        hs_log("pad: pad in use");
+    }
+    prevRaw_ = buttons;
+    bool glyphs = ctx != Context::FrontEnd && !freeMouse_ && pad.connected && padActive_;
+    hs_game_pad_glyphs(glyphs);
+    if (glyphs) {
+        overlay_.hotkey_glyphs = 1;
+        for (int i = 0; i < HS_PAD_SLOTS; i++) overlay_.slot_buttons[i] = kSlotButtons[i % 5] | (i >= 5 ? (uint32_t)kPadL1 : 0u);
+    }
     if (ctx == Context::FrontEnd) {
         front_end(pad, x, y, frameW, frameH);
+    } else if (!padActive_ && pad.connected && ctx != Context::None) {
+        // The mouse and keyboard have it: the game's own hover and cursor.
+        if (walking_ || leftHeld_ || rightHeld_ || altDown_) world_release();
+        hs_game_set_pad_select(0, -1, -1);
+        hs_game_hide_world_cursor(0);
+    } else if (freeMouse_ || !pad.connected) {
+        hs_game_set_pad_select(0, -1, -1);
+        hs_game_hide_world_cursor(0);
+        mouse_.update(pad, x, y, frameW, frameH);
+    } else if (ctx == Context::World) {
+        world(pad, x, y);
+    } else if (ctx == Context::Panel) {
+        panels(pad, x, y);
+    } else if (ctx == Context::GameMenu || ctx == Context::NpcDialog) {
+        lists(ctx);
     } else {
-        // Contexts without a handler yet: the virtual mouse drives them.
+        // The chat line and loading screens: the virtual mouse (it types too).
         mouse_.update(pad, x, y, frameW, frameH);
     }
     hs_game_set_overlay(&overlay_);

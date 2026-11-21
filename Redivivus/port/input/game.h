@@ -28,6 +28,7 @@ typedef struct hs_game_view {
     int modal;        // the active list is D2Win's modal one (pFormImage), not pFormsList
     uint32_t panels;  // in game: 1 << hs_game_panel for each open panel (bits 0..31)
     uint32_t panels_hi;  // bits 32..37
+    int npc_talk;     // in game: an NPC's speech scrolls (DRAW_GetTypeOfBorder() == 3)
 } hs_game_view;
 void hs_game_read_view(hs_game_view* out);
 const char* hs_game_panel_name(int panel);  // "inventory", ... or null for an unnamed flag
@@ -62,6 +63,9 @@ void hs_game_log_context(const char* context_name);
 // replaced.
 #define HS_OVERLAY_PROMPTS 6
 #define HS_OVERLAY_AVOID 24
+#define HS_OVERLAY_MARKS 16
+#define HS_PAD_SLOTS 10      // skill hotkeys on the pad: five buttons, twice (L1)
+#define HS_HOTKEY_MARKS 24
 typedef struct hs_overlay_prompt {
     uint32_t buttons;  // PadButton bits (input.h); all four D-pad bits draw one D-pad glyph
     char label[24];    // Latin-1
@@ -81,8 +85,86 @@ typedef struct hs_overlay {
     hs_overlay_prompt prompt[HS_OVERLAY_PROMPTS];
     int avoid;               // rects the bar must not cover (the screen's controls), top-left
     struct { int x, y, w, h; } avoid_rect[HS_OVERLAY_AVOID];
+    // In game (docs/port/controller.md, "In-game design").
+    int small;               // the in-game frame: smaller glyphs, prompts below the focus
+    int ground;              // a glow on the ground at (gx, gy), radii (grx, gry): the target
+    int gx, gy, grx, gry;
+    int ground_hostile;      // ember red (a monster) rather than gold (something to use)
+    int marks;               // glyphs drawn at points: belt arrows, panel tab names, ...
+    struct {
+        uint32_t buttons;    // PadButton bits
+        int x, y;            // the glyph's centre, or the strip's left edge (label)
+        int small;           // the HUD size (in-game frame), not the front end's
+        int dim;             // drawn darker: nothing to use there now
+        int center;          // a labelled strip centred on x rather than starting there
+        char label[24];      // Latin-1, "" for a glyph alone
+    } mark[HS_OVERLAY_MARKS];
+    int tray;                // skill tray: draw hotkeys tray_slot[0..tray-1], right-aligned at (tx, ty)
+    int tray_slot[5];
+    int tx, ty;              // the tray's right edge and bottom
+    int hotkey_glyphs;       // hotkey labels on skill icons become pad glyphs
+    uint32_t slot_buttons[HS_PAD_SLOTS];  // the buttons that use each hotkey slot
 } hs_overlay;
 void hs_game_set_overlay(const hs_overlay* overlay);
+
+// ---- In game: the world (overrides/controller_world.cpp) ----------------------------------
+enum hs_world_kind { HS_WK_HOSTILE = 1, HS_WK_NPC, HS_WK_OBJECT, HS_WK_ITEM, HS_WK_WARP };
+typedef struct hs_world_unit {
+    int kind;        // hs_world_kind
+    int type, guid;  // the unit's type and GUID (identity across frames)
+    int cls;         // its class (monstats / objects / items row)
+    int x, y;        // where it stands, in frame pixels
+} hs_world_unit;
+typedef struct hs_world_view {
+    int ok;          // in a game with a player in a room
+    int dead;
+    int px, py;      // the player's feet, frame pixels
+    int town;
+    int screen_w, screen_h;
+} hs_world_view;
+// The units the player could select now, near enough to be on screen; returns how many.
+int hs_game_world(hs_world_view* view, hs_world_unit* out, int max);
+// on: the pad aims, and (type, guid) is the hover unit (guid -1: none, so a press walks).
+void hs_game_set_pad_select(int on, int type, int guid);
+void hs_game_select_now(void);       // apply it at once, before a press
+void hs_game_hide_world_cursor(int hide);
+void hs_game_pad_glyphs(int on);     // hotkey labels on skill icons become pad buttons
+// Skill hotkeys (the game's 16; the pad uses the first HS_PAD_SLOTS).
+int hs_game_hotkey(int slot, int* skill, int* left);  // 1 if bound to a skill the player has
+void hs_game_use_hotkey(int slot);                    // as its F-key: that skill to its hand
+void hs_game_bind_hovered_skill(int slot);            // quick-skill popup: the icon under the cursor
+void hs_game_bind_skill(int slot, int skill, int left);
+int hs_game_draw_hotkey_icon(int slot, int x, int y); // icon, bottom-left at (x, y)
+typedef struct hs_hotkey_mark { int slot, x, y; } hs_hotkey_mark;
+int hs_game_take_hotkey_marks(hs_hotkey_mark* out, int max);  // labels the game drew this frame
+int hs_game_dialog_select_last(void);  // the open dialogue's last choosable line (Cancel)
+int hs_game_dialog_choose(void);       // choose the selected line, as Enter would (0: no dialogue)
+// Belt column col (0..3): its first box's rect; returns whether it holds an item.
+int hs_game_belt(int col, int* x, int* y, int* w, int* h);
+
+// ---- In game: panels (overrides/controller_panels.cpp) -------------------------------------
+enum hs_grid_id { HS_GRID_INVENTORY = 0, HS_GRID_STASH, HS_GRID_CUBE, HS_GRID_VENDOR, HS_GRID_COUNT };
+typedef struct hs_grid { int ok, cols, rows, x, y, cw, ch; } hs_grid;
+enum hs_target_kind {
+    HS_PT_CELL = 1,  // a grid cell (value: an item covers it)
+    HS_PT_ITEM,      // an item in a grid (cx, cy its top-left cell; value its class)
+    HS_PT_BODY,      // a body slot (value: its body location)
+    HS_PT_ICON,      // the quick-skill popup's icon (value: skill id)
+    HS_PT_NODE,      // a skill tree node (value: skill id)
+    HS_PT_TAB,       // a tab (value: its index; cx: it's the open one)
+    HS_PT_ROW,       // a list row (the waypoints; value: its index)
+};
+typedef struct hs_panel_target {
+    int kind, x, y, w, h;  // top-left rect, frame pixels
+    int grid, cx, cy, value;
+} hs_panel_target;
+typedef struct hs_panel_view {
+    int screen_w, screen_h;
+    int holding, hold_w, hold_h;  // an item in the hand, its size in cells
+    hs_grid grid[HS_GRID_COUNT];  // ok when that grid is on screen
+    uint16_t used[HS_GRID_COUNT][16];  // cells covered by items, a bit per column
+} hs_panel_view;
+int hs_game_panel_targets(hs_panel_view* view, hs_panel_target* out, int max);
 
 #ifdef __cplusplus
 }

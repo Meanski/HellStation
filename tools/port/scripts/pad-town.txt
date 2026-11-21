@@ -1,0 +1,6 @@
+# Load the first saved character by pad, then wait for live input (tools/port/live.sh).
+600  pad cross
+602  pad none
+1000 pad cross
+1002 pad none
+1600 context

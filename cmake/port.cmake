@@ -84,6 +84,11 @@ set(HS_PORT_OVERRIDES
     "D2Sound|-|_ZL22gpWavFileCacheListHead=hs_D2Sound_gpWavFileCacheListHead,_ZL21gpaSoundEffectBuffers=hs_D2Sound_gpaSoundEffectBuffers"
     "D2Launch|-|_ZL27gaCharSelScreenSlotControls=hs_D2Launch_gaCharSelScreenSlotControls,_ZL25g_nCharSelNavigationIndex=hs_D2Launch_g_nCharSelNavigationIndex,_ZL24gnCharSelScreenSlotCount=hs_D2Launch_gnCharSelScreenSlotCount"
     "D2Client|-|_ZL21pSpellsClassSkilltree=hs_D2Client_pSpellsClassSkilltree,_ZL18gpInvMercBodyImage=hs_D2Client_gpInvMercBodyImage,_ZL25WaypointWayGateBackGround=hs_D2Client_WaypointWayGateBackGround"
+    # The controller (overrides/controller_world.cpp, controller_panels.cpp): hotkey labels
+    # become pad glyphs; the hotkeys, the popup's icons, the body slots, the belt, the
+    # skill tree's tab and the waypoint list are read.
+    "D2Client|_ZN8D2Client2UI8SpellSel27SPELLSEL_DrawKeyBindingTextEiiii|_ZL23gSpellSelectionSkillIDs=hs_D2Client_gSpellSelectionSkillIDs,_ZL26gSpellSelLeftSkillBindings=hs_D2Client_gSpellSelLeftSkillBindings,_ZL27gSpellSelRightSkillBindings=hs_D2Client_gSpellSelRightSkillBindings,_ZL19gSpellSelGridRegion=hs_D2Client_gSpellSelGridRegion,_ZL19nSkillTreeActiveTab=hs_D2Client_nSkillTreeActiveTab"
+    "D2Client|-|_ZL28gaPlayerBodySlotScreenCoords=hs_D2Client_gaPlayerBodySlotScreenCoords,_ZL16gnBeltPanelState=hs_D2Client_gnBeltPanelState,_ZL26WaypointCurrentSelectedAct=hs_D2Client_WaypointCurrentSelectedAct,_ZL36MaximumAmountOfWaypointInSelectedAct=hs_D2Client_MaximumAmountOfWaypointInSelectedAct"
 )
 
 # Wraps: generated functions the port interposes on rather than replaces. Before
@@ -112,6 +117,8 @@ set(HS_PORT_WRAPS
     "D2Client|Source/D2Client/UI/Draw.cpp|_ZN8D2Client2UI4Draw7DRAW_UIEP14D2GameViewStrc"
     "D2Client|Source/D2Client/UI/Draw.cpp|_ZN8D2Client2UI4Draw12InitializeUIEv"
     "D2Client|Source/D2Client/UI/ui.cpp|_ZN8D2Client2UI2ui21UI_LoadAllPanelAssetsEv"
+    "D2Client|Source/D2Client/GAME/Select.cpp|_ZN8D2Client4GAME6Select25SELECT_UpdateSelectedUnitEv"
+    "D2Client|Source/D2Client/Cursor.cpp|_ZN8D2Client6Cursor10DrawCursorEv"
     "D2Client|Source/D2Client/Sound/SoundHdr.cpp|_ZN8D2Client5Sound8SoundHdr19SOUNDHDR_SetGlobal4Ej"
     "D2Client|Source/D2Client/Sound/SoundHdr.cpp|_ZN8D2Client5Sound8SoundHdr13SOUNDHDR_InitEj"
     "D2Sound|Source/D2Sound/Src/D2SoundFast.cpp|_ZN7D2Sound3Src11D2SoundFast17SOUND_LoadWavFileEPc"

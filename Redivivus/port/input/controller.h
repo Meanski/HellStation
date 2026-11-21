@@ -33,12 +33,16 @@ enum Action : uint8_t {
     kActQuickMove, kActDetails, kActCloseAll,
     // world
     kActInteract, kActSkill1, kActSkill2, kActSkill3, kActSkill4, kActSkill5, kActSkill6, kActSkill7,
-    kActSkill8, kActRightSkill, kActSwapWeapons, kActBelt1, kActBelt2, kActBelt3, kActBelt4, kActBelt5,
-    kActBelt6, kActBelt7, kActBelt8, kActToggleRun, kActShowItems, kActGameMenu, kActPanelWheel,
+    kActSkill8, kActSkill9, kActSkill10, kActSwapWeapons, kActAssign, kActBelt1, kActBelt2, kActBelt3,
+    kActBelt4, kActFeed1, kActFeed2, kActFeed3, kActFeed4, kActToggleRun, kActMapItems, kActGameMenu,
+    kActPanels, kActDrop,
     kActCount
 };
 const char* action_name(Action a);
 static_assert(kActCount <= 64, "actions are a 64-bit set");
+
+// The buttons that use skill slots 1-5 (and 6-10 with L1), in order.
+constexpr uint32_t kSlotButtons[5] = {kPadSquare, kPadCircle, kPadTriangle, kPadR1, kPadR2};
 
 // Which actions are held, and which changed this frame.
 struct ActionSet {
@@ -83,6 +87,39 @@ private:
     Context detect() const;
     // Front end: focus hops between the screen's clickable controls (controller.md).
     void front_end(const PadState& pad, int* x, int* y, int frameW, int frameH);
+    // In game (docs/port/controller.md, "In-game design"): the world and the panels.
+    void world(const PadState& pad, int* x, int* y);
+    void world_release();              // let go of held mouse buttons and keys
+    void panels(const PadState& pad, int* x, int* y);
+    void lists(Context ctx);           // the Esc menu and NPC dialogue: the game's own keys
+    void key_down(int vk, bool down);
+    void button(int which, bool down, int x, int y);
+    void mark(uint32_t buttons, int x, int y, const char* label, int align = 0, bool dim = false);
+    // Steps queued for later frames (a pick-up, then a drop somewhere else).
+    struct Step { int frames; int kind; int x, y, vk; };
+    void later(int frames, int kind, int x, int y, int vk = 0);
+    void run_steps(int* x, int* y);
+    static constexpr unsigned kSteps = 8;
+    Step steps_[kSteps] = {};
+    unsigned stepCount_ = 0;
+    // World state.
+    float faceX_ = 0.f, faceY_ = 1.f;  // the facing the cone looks along when the stick is idle
+    int targetType_ = -1, targetGuid_ = -1;
+    int targetKind_ = 0, targetX_ = 0, targetY_ = 0;
+    bool walking_ = false;             // the left button is held on the ground
+    bool leftHeld_ = false, rightHeld_ = false;
+    Action holdAction_ = kActNone;     // the button holding a mouse button down
+    int pendingSlot_ = -1;             // a skill press waiting a frame for the walk to let go
+    bool pendingInteract_ = false;
+    unsigned trayFrames_ = 0;          // show the skill tray this many more frames
+    unsigned r3Frames_ = 0;
+    bool altDown_ = false;
+    bool freeMouse_ = false;           // Start+Select: the virtual mouse drives the world
+    uint32_t frame_ = 0;
+    // Panel state.
+    int pfKind_ = 0, pfGrid_ = -1, pfCx_ = -1, pfCy_ = -1, pfValue_ = 0;  // the focus, by identity
+    bool panelFree_ = false;           // the right stick moved the cursor off the focus
+    uint32_t prevPanelButtons_ = 0;
     // The front end's prompt bar for the focused control.
     void front_end_prompts(const hs_game_control* controls, int n, const hs_game_control* focus);
     void prompt(uint32_t buttons, const char* label, bool beside = false);  // beside: next to the focus
@@ -107,6 +144,8 @@ private:
     ActionSet actions_;
     Bindings::Group group_ = Bindings::kFrontEnd;
     uint32_t prevButtons_ = 0;
+    uint32_t prevRaw_ = 0;
+    bool padActive_ = true;          // the pad was used last (mouse or keyboard input clears it)
     VirtualMouse mouse_;  // fallback for contexts without a handler
 };
 
