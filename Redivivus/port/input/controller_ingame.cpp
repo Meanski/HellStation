@@ -523,6 +523,9 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
             if (i == f) continue;
             const hs_panel_target& c = t[i];
             if (popup && c.kind != HS_PT_ICON) continue;
+            // Up and down stay in the focus's panel (left or right half); only left and
+            // right cross between the two.
+            if (!popup && dy && ((c.x + c.w / 2 < W / 2) != (fx < W / 2))) continue;
             long vx = c.x + c.w / 2 - fx, vy = c.y + c.h / 2 - fy;
             long along = vx * dx + vy * dy, across = vx * dy - vy * dx;
             if (across < 0) across = -across;

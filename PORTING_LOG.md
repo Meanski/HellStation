@@ -1304,5 +1304,6 @@ button is a focus target with `✕ Transmute` (PCSX2, the owner's save).**
 - Checked: a charm into the cube and back with □; ✕ on Transmute with one charm in the cube (no
   recipe, so nothing visible: the click itself isn't confirmed yet; try a real recipe, e.g. 3
   chipped gems).
-- The D-pad's spatial hops cross panels freely: up from the cube's top row lands on the helm
-  slot. Workable, but a "stay in this panel unless nothing is that way" rule may feel better.
+- The D-pad's spatial hops crossed panels freely (up from the cube's top row landed on the helm
+  slot); up and down now stay in the focus's half of the screen, and only left and right cross
+  between the panels. Linux pad-world script unchanged (all 48 steps).
