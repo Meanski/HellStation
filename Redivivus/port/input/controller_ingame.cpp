@@ -148,12 +148,12 @@ void Controller::world(const PadState& pad, int* x, int* y) {
     // Soft targeting: the best unit in a cone along the stick (or the facing), or near
     // the right stick's point; sticky, so it doesn't flicker between two.
     bool r3 = (pad.buttons & kPadR3) != 0;
-    // A fight: a monster in reach along the facing. Then monsters come first, and a
-    // waypoint, chest or NPC beside the player doesn't take cross from the fight.
+    // A fight: a monster in reach along the facing. Then only monsters are targets: a
+    // waypoint, chest or NPC beside the player never takes cross from the fight.
     bool fight = false;
     for (int i = 0; i < n && !fight && !aiming && !altDown_; i++) {
         const hs_world_unit& u = units[i];
-        if (u.kind != HS_WK_HOSTILE) continue;
+        if (u.kind != HS_WK_HOSTILE || u.x < 8 || u.x > W - 8 || u.y < 16 || u.y > playH) continue;
         float dx = (float)(u.x - v.px), dy = (float)(u.y - v.py);
         float d = std::sqrt(dx * dx + 4.f * dy * dy);
         float c = d > 1.f ? (dx * faceX_ + 2.f * dy * faceY_) / d : 1.f;
@@ -164,6 +164,7 @@ void Controller::world(const PadState& pad, int* x, int* y) {
     for (int i = 0; i < n; i++) {
         const hs_world_unit& u = units[i];
         if (altDown_ && u.kind != HS_WK_ITEM) continue;  // showing items: items only
+        if (u.x < 8 || u.x > W - 8 || u.y < 16 || u.y > playH) continue;  // only what's on screen
         float dx = (float)(u.x - v.px), dy = (float)(u.y - v.py);
         float d = std::sqrt(dx * dx + 4.f * dy * dy);  // the screen is isometric: y counts double
         float score;
@@ -180,7 +181,7 @@ void Controller::world(const PadState& pad, int* x, int* y) {
             // (then the nearest item anywhere, and the D-pad steps between them).
             if (c < 0.55f && d > 70.f && !altDown_) continue;
             score = d * kind_weight(u.kind) * (1.f + 1.5f * (1.f - c));
-            if (fight && u.kind != HS_WK_HOSTILE) score *= 2.5f;
+            if (fight && u.kind != HS_WK_HOSTILE) continue;  // monsters first, strictly (the right stick aims past them)
         }
         if (u.type == targetType_ && u.guid == targetGuid_) { cur = i; curScore = score; }
         if (score < bestScore) { bestScore = score; best = i; }
