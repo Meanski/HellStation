@@ -21,6 +21,8 @@
 //   Skill tree   the class's skills on the open tab (nSkillTreeActiveTab, globalized), each
 //                at SPELLSEL_GetSkillTreeColumnOffset / RowOffset of its skilldesc column and
 //                row; the three tab buttons down the right edge (INPUT_SkillTreeLeftClick).
+//   Vendor tabs  Inv's gaNpcShopTabs (nHasItems) and CurrentInventoryPage, globalized; the
+//                tab strip INPUT_InventoryLeftClick tests (0x50 wide, y H-0x1df..H-0x1c1).
 //   Waypoints    nine rows 280x30 at x 17, y 60 + 36 i (gaWaypointRowLayout as
 //                WAYPOINT_GetWaypointIndexFromMouse reads it), tabs along the top (y < 30:
 //                64 px wide in an expansion game, 80 in classic; WAYPOINT_GetActIndexFromMouse).
@@ -60,6 +62,8 @@ extern int32_t hs_cp_screen_h __asm__("_ZN8D2Client2UI3Inv11ScreenSizeYE");
 extern int32_t hs_cp_ui_flags[HS_PANEL_COUNT] __asm__("_ZN8D2Client2UI4Draw15GFX_bShowUIFlagE");
 extern int32_t hs_cp_wp_count __asm__("hs_D2Client_MaximumAmountOfWaypointInSelectedAct");
 extern int32_t hs_cp_wp_act __asm__("hs_D2Client_WaypointCurrentSelectedAct");
+extern uint8_t hs_cp_shop_tabs[4][0x12] __asm__("hs_D2Client_gaNpcShopTabs");  // D2NpcShopTabStrc, nHasItems at 0x0E
+extern uint8_t hs_cp_shop_page __asm__("hs_D2Client_CurrentInventoryPage");
 }
 
 namespace {
@@ -212,6 +216,18 @@ extern "C" int hs_game_panel_targets(hs_panel_view* v, hs_panel_target* out, int
             int top = base - kTabTop[t], bottom = t == 0 ? hs_cp_screen_h - kTabBottom[0] : base - kTabBottom[t];
             hs_panel_target* p = o.add(HS_PT_TAB, right - 0x58, top, 0x58, bottom - top);
             if (p) { p->value = t + 1; p->cx = t + 1 == hs_cp_tree_tab; }
+        }
+    }
+
+    // A vendor's tabs (Armor, Weapons, Misc...): the strip along the top that
+    // INPUT_InventoryLeftClick tests, 0x50 wide from gnPanelOffsetX, y from
+    // H - 0x1df to H - 0x1c1; only tabs with goods (nHasItems) take a click.
+    if (open(HS_PANEL_NPCSHOP)) {
+        int top = hs_cp_panel_y + hs_cp_screen_h - 0x1df, bottom = hs_cp_panel_y + hs_cp_screen_h - 0x1c1;
+        for (int t = 0; t < 4; t++) {
+            if (!field<int32_t>(hs_cp_shop_tabs[t], 0x0E)) continue;
+            hs_panel_target* p = o.add(HS_PT_TAB, hs_cp_panel_x + 0x50 * t, top, 0x50, bottom - top);
+            if (p) { p->value = t; p->cx = t == hs_cp_shop_page; p->grid = HS_GRID_VENDOR; }
         }
     }
 

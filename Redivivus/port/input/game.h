@@ -139,6 +139,7 @@ typedef struct hs_hotkey_mark { int slot, x, y; } hs_hotkey_mark;
 int hs_game_take_hotkey_marks(hs_hotkey_mark* out, int max);  // labels the game drew this frame
 int hs_game_dialog_select_last(void);  // the open dialogue's last choosable line (Cancel)
 int hs_game_dialog_choose(void);       // choose the selected line, as Enter would (0: no dialogue)
+int hs_game_dialog_open(void);         // a dialogue is up (an NPC's menu, a vendor's confirmation)
 // Belt column col (0..3): its first box's rect; returns whether it holds an item.
 int hs_game_belt(int col, int* x, int* y, int* w, int* h);
 

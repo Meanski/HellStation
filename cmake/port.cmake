@@ -88,6 +88,7 @@ set(HS_PORT_OVERRIDES
     # become pad glyphs; the hotkeys, the popup's icons, the body slots, the belt, the
     # skill tree's tab and the waypoint list are read.
     "D2Client|_ZN8D2Client2UI8SpellSel27SPELLSEL_DrawKeyBindingTextEiiii|_ZL23gSpellSelectionSkillIDs=hs_D2Client_gSpellSelectionSkillIDs,_ZL26gSpellSelLeftSkillBindings=hs_D2Client_gSpellSelLeftSkillBindings,_ZL27gSpellSelRightSkillBindings=hs_D2Client_gSpellSelRightSkillBindings,_ZL19gSpellSelGridRegion=hs_D2Client_gSpellSelGridRegion,_ZL19nSkillTreeActiveTab=hs_D2Client_nSkillTreeActiveTab"
+    "D2Client|-|_ZL13gaNpcShopTabs=hs_D2Client_gaNpcShopTabs,_ZL20CurrentInventoryPage=hs_D2Client_CurrentInventoryPage"
     "D2Client|-|_ZL28gaPlayerBodySlotScreenCoords=hs_D2Client_gaPlayerBodySlotScreenCoords,_ZL16gnBeltPanelState=hs_D2Client_gnBeltPanelState,_ZL26WaypointCurrentSelectedAct=hs_D2Client_WaypointCurrentSelectedAct,_ZL36MaximumAmountOfWaypointInSelectedAct=hs_D2Client_MaximumAmountOfWaypointInSelectedAct"
 )
 

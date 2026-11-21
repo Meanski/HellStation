@@ -439,6 +439,17 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
     bool shop = panel_open(gv, HS_PANEL_NPCSHOP), stash = panel_open(gv, HS_PANEL_STASH),
          cube = panel_open(gv, HS_PANEL_CUBE);
 
+    // A dialogue over the panel (a vendor's "Buy ... Yes / No"): its lines, as in an NPC's menu.
+    if (hs_game_dialog_open()) {
+        if (actions_.hit(kActUp) || actions_.hit(kActLeft)) key(kVkUp);
+        if (actions_.hit(kActDown) || actions_.hit(kActRight)) key(kVkDown);
+        if (actions_.hit(kActConfirm)) hs_game_dialog_choose();
+        if (actions_.hit(kActBack) && hs_game_dialog_select_last()) hs_game_dialog_choose();
+        prompt(kPadCross, "Choose");
+        prompt(kPadCircle, "Back");
+        return;
+    }
+
     // The right stick takes the cursor off the focus (anything the focus can't reach).
     constexpr int kFree = 40;
     if (pad.rx > kFree || pad.rx < -kFree || pad.ry > kFree || pad.ry < -kFree) {
@@ -613,7 +624,9 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
         if (px >= 0) {
             later(0, kStepClick, ax, ay);
             later(4, kStepClick, px, py);
-            movedFrom_ = c.grid;
+            // Stash and cube: on to the next item. Never after a sale: a second square
+            // would sell the next item with no confirmation.
+            if (dest != HS_GRID_VENDOR) movedFrom_ = c.grid;
             hs_log("pad: quick move to grid %d at %d,%d", dest, px, py);
         } else {
             hs_log("pad: quick move: no room in grid %d", dest);
@@ -645,6 +658,23 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
             }
             if (open > 0) mark(kPadL1, 8, 44, "Previous act");
             if (open + 1 < tabs) mark(kPadR1, 312, 44, "Next act", 2);
+        }
+    } else if (shop) {
+        // The vendor's tabs: L1/R1 step to the previous / next tab with goods.
+        int open = -1, cnt = 0, val[4] = {}, tx[4] = {}, ty[4] = {};
+        for (int i = 0; i < n; i++)
+            if (t[i].kind == HS_PT_TAB && t[i].grid == HS_GRID_VENDOR && cnt < 4) {
+                if (t[i].cx) open = cnt;
+                val[cnt] = t[i].value; tx[cnt] = t[i].x + t[i].w / 2; ty[cnt] = t[i].y + t[i].h / 2; cnt++;
+            }
+        if (open >= 0 && cnt > 1) {
+            int to = actions_.hit(kActTabPrev) ? open - 1 : actions_.hit(kActTabNext) ? open + 1 : open;
+            if (to != open && to >= 0 && to < cnt) {
+                later(0, kStepClick, tx[to], ty[to]);  // the focus keeps its cell
+                hs_log("pad: vendor tab %d -> %d", val[open], val[to]);
+            }
+            if (open > 0) mark(kPadL1, tx[open - 1] - 34, ty[open - 1] + 18, "");
+            if (open + 1 < cnt) mark(kPadR1, tx[open + 1] + 34, ty[open + 1] + 18, "");
         }
     } else if (!fixed) {
         int view = panel_open(gv, HS_PANEL_SKILL) ? 1 : panel_open(gv, HS_PANEL_QUEST) ? 2 : panel_open(gv, HS_PANEL_MERC) ? 3 : 0;

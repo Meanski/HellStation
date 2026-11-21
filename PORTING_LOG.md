@@ -1247,6 +1247,20 @@ first cut. Built on the proposed design's defaults while the owner's four decisi
   L1+○ logged its slot as empty. L1 pressed in the same frame as the button counts as set 1.
 - UBSan (`PAD=1 tools/port/sanitize-sweep.sh`, Linux at 640x480): waypoint, 3 fight rounds, 10
   panel focus moves, 0 reports.
-- Not checked yet: the stash/cube/vendor quick moves on
+- Stash and vendor on the PS2: ✕ on the stash opens it; □ moves the focused bag item to the
+  stash's first free cell and the focus hops to the nearest item left, so □ □ □ empties a grid
+  item by item (bag -> stash -> bag checked). Gheed by pad: ✕ talk, D-pad + ✕ Trade, R1 to his
+  Weapons tab (L1/R1 page a vendor's tabs with goods: Inv's `gaNpcShopTabs` / `CurrentInventoryPage`
+  globalized, the tab strip `INPUT_InventoryLeftClick` tests), D-pad into his grid, ✕ on a claw
+  brings the game's Buy confirmation, ✕ Yes (any dialogue over a panel now takes ✕ / ○ / D-pad
+  like an NPC's menu), the claw lands in the bag and the stash gold drops; □ on it sells it back
+  (no confirmation: the game asks none for a sale). After a sale the focus stays on the emptied
+  cell: hopping on would put the next item one □ from being sold.
+- Found, not the controller's: **magic item names show as a literal `%1 %2`** in tooltips and the
+  vendor's Buy box (PCSX2, the owner's save: a claw, a grand charm). Not yet checked on Linux or
+  the Windows build; a string-format path in D2Lang/D2Client is the suspect.
+- Seen once: ✕ on Gheed while he wandered, from about 220 px away, didn't open his menu (the
+  target was right, the hero didn't go to him); from 130 px and from beside him it always did.
+- Not checked yet: the cube on
   the PS2, the skill tree's ✕ Learn with points to spend, a real DualShock 2 (feel: stick dead
   zones, target stickiness, glow brightness).

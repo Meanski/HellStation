@@ -372,3 +372,7 @@ extern "C" int hs_game_dialog_choose(void) {
     if (fn() == 1) hs_cw_cursor_timer();
     return 1;
 }
+
+// Any of the game's dialogues is up (a vendor's Buy/Sell confirmation over the shop, an
+// NPC's menu): gpDialogActual is set from creation until FreeDialogStrc pops the last.
+extern "C" int hs_game_dialog_open(void) { return hs_cw_dialog != nullptr; }
