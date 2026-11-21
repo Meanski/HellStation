@@ -1290,3 +1290,19 @@ Luck" (PCSX2, the owner's save).**
 - One run crashed at character select (EE jump to 0 after the save folder was read) on the first
   boot of this build; the next boot of the same ELF went through and the item names were right.
   Not reproduced since; noted in case it is this change.
+
+## 2026-11-21: the cube by pad
+
+**In short: △ on the cube in the bag opens it, □ moves bag items in and out, and the Transmute
+button is a focus target with `✕ Transmute` (PCSX2, the owner's save).**
+
+- The button's rect is the one Inv.cpp's cube click handler tests second (`CheckSomeCoords`:
+  x +0x90..+0xb8, y H-0xdf..H-0xb7 from the panel offset), which is the button drawn under the
+  grid; the first test (`INV_IsMouseOverTransmuteBtn`, x +0x113..+0x13b, y H-100..H-60) covers
+  no visible button at 640x480. Names in the generated code may be swapped; not checked in Ghidra.
+- The cube no longer offers `□ To cube` for itself.
+- Checked: a charm into the cube and back with □; ✕ on Transmute with one charm in the cube (no
+  recipe, so nothing visible: the click itself isn't confirmed yet; try a real recipe, e.g. 3
+  chipped gems).
+- The D-pad's spatial hops cross panels freely: up from the cube's top row lands on the helm
+  slot. Workable, but a "stay in this panel unless nothing is that way" rule may feel better.

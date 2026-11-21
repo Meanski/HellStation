@@ -154,7 +154,9 @@ enum hs_target_kind {
     HS_PT_NODE,      // a skill tree node (value: skill id)
     HS_PT_TAB,       // a tab (value: its index; cx: it's the open one)
     HS_PT_ROW,       // a list row (the waypoints; value: its index)
+    HS_PT_BUTTON,    // a panel's button (value: hs_panel_button)
 };
+enum hs_panel_button { HS_PB_TRANSMUTE = 1 };
 typedef struct hs_panel_target {
     int kind, x, y, w, h;  // top-left rect, frame pixels
     int grid, cx, cy, value;

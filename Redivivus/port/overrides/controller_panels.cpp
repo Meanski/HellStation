@@ -219,6 +219,15 @@ extern "C" int hs_game_panel_targets(hs_panel_view* v, hs_panel_target* out, int
         }
     }
 
+    // The cube's Transmute button: the rect INPUT_CubeLeftClick tests second (Inv.cpp's
+    // CheckSomeCoords: x +0x90..+0xb8, y H-0xdf..H-0xb7 from the panel offset), the one
+    // drawn under the cube's grid.
+    if (open(HS_PANEL_CUBE)) {
+        int top = hs_cp_panel_y + hs_cp_screen_h - 0xdf + 1;
+        hs_panel_target* p = o.add(HS_PT_BUTTON, hs_cp_panel_x + 0x90 + 1, top, 0x27, 0x27);
+        if (p) p->value = HS_PB_TRANSMUTE;
+    }
+
     // A vendor's tabs (Armor, Weapons, Misc...): the strip along the top that
     // INPUT_InventoryLeftClick tests, 0x50 wide from gnPanelOffsetX, y from
     // H - 0x1df to H - 0x1c1; only tabs with goods (nHasItems) take a click.

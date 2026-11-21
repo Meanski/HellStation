@@ -17,6 +17,7 @@ namespace hs::input {
 namespace {
 
 constexpr int kVkTab = 0x09, kVkReturn = 0x0D, kVkShift = 0x10, kVkAlt = 0x12, kVkEscape = 0x1B;
+constexpr int kItemCube = 549;  // items.txt row of the Horadric Cube ("box")
 constexpr int kVkLeft = 0x25, kVkUp = 0x26, kVkRight = 0x27, kVkDown = 0x28;
 enum StepKind { kStepClick = 1, kStepRightClick, kStepKey, kStepMove };
 
@@ -587,6 +588,7 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
     int dest = -1;  // where a quick move goes
     if (c.kind == HS_PT_ITEM) {
         if (c.grid == HS_GRID_INVENTORY) dest = stash ? HS_GRID_STASH : cube ? HS_GRID_CUBE : shop ? HS_GRID_VENDOR : -1;
+        if (dest == HS_GRID_CUBE && c.value == kItemCube) dest = -1;  // the cube can't go into itself
         else if (c.grid == HS_GRID_STASH || c.grid == HS_GRID_CUBE) dest = HS_GRID_INVENTORY;
     }
     bool leftOpen = stash || cube || shop || waypoint || panel_open(gv, HS_PANEL_CHARSTAT) ||
@@ -711,6 +713,8 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
             prompt(kPadCross, "Travel", true);
         } else if (c.kind == HS_PT_TAB && !c.cx) {
             prompt(kPadCross, "Open", true);
+        } else if (c.kind == HS_PT_BUTTON && c.value == HS_PB_TRANSMUTE) {
+            prompt(kPadCross, "Transmute", true);
         }
     }
     prompt(kPadCircle, "Close");
