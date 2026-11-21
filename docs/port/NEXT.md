@@ -106,8 +106,7 @@ prompts inline beside what they act on), never boxes or a legend bar.
 
 **Steps 3-5 have a first cut (2026-11-21 evening); step 3's exit check passes on the PS2.**
 Skill slots bind and cast on the PS2; stash, vendor and cube work by pad. Open: a real cube
-recipe through the Transmute button, a vendor's
-repair/gamble buttons, the character panel's stat buttons, then step 6 (rebinding, SDL GameController, a per-character sidecar if
+recipe through the Transmute button, gambling, the character panel's stat buttons, then step 6 (rebinding, SDL GameController, a per-character sidecar if
 the game's own hotkeys aren't enough). **Research done 2026-11-21; design proposed** (controller.md, "In-game: what
 the console Diablos did" and "In-game design (proposed)"). The research covered: how Diablo II: Resurrected on console (the main reference), Diablo on the PS1 and
 Diablo III on Switch handle targeting and its ground marker, skills on buttons, the belt,

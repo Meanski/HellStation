@@ -64,6 +64,10 @@ extern int32_t hs_cp_wp_count __asm__("hs_D2Client_MaximumAmountOfWaypointInSele
 extern int32_t hs_cp_wp_act __asm__("hs_D2Client_WaypointCurrentSelectedAct");
 extern uint8_t hs_cp_shop_tabs[4][0x12] __asm__("hs_D2Client_gaNpcShopTabs");  // D2NpcShopTabStrc, nHasItems at 0x0E
 extern uint8_t hs_cp_shop_page __asm__("hs_D2Client_CurrentInventoryPage");
+extern uint8_t hs_cp_shop_buttons[4][0x14] __asm__("hs_D2Client_gaNpcShopButtons");  // D2NpcShopButtonStrc
+extern int32_t hs_cp_shop_button_count[2] __asm__("hs_D2Client_gaNpcShopButtonTable");
+extern int32_t hs_cp_shop_button_x[16] __asm__("hs_D2Client_NPCButtonArray");
+extern uint32_t hs_cp_shop_button_set __asm__("hs_D2Client_CurrentNpcButtonSelection");
 }
 
 namespace {
@@ -237,6 +241,21 @@ extern "C" int hs_game_panel_targets(hs_panel_view* v, hs_panel_target* out, int
             if (!field<int32_t>(hs_cp_shop_tabs[t], 0x0E)) continue;
             hs_panel_target* p = o.add(HS_PT_TAB, hs_cp_panel_x + 0x50 * t, top, 0x50, bottom - top);
             if (p) { p->value = t; p->cx = t == hs_cp_shop_page; p->grid = HS_GRID_VENDOR; }
+        }
+    }
+
+    // A vendor's buttons under its grid, as INPUT_InventoryLeftClick tests them: x from
+    // NPCButtonArray[set * 4 + i], 0x2d wide, y H-0x6d..H-0x41; only active ones
+    // (nSelectedState 1). Buy, sell and close (actions 2, 3, 9) are the pad's cross, square
+    // and circle already; repair (4) and repair all (1) become focus targets.
+    if (open(HS_PANEL_NPCSHOP) && hs_cp_shop_button_set < 4) {
+        int top = hs_cp_panel_y + hs_cp_screen_h - 0x6d, bottom = hs_cp_panel_y + hs_cp_screen_h - 0x41;
+        for (int b = 0; b < hs_cp_shop_button_count[0] && b < 4; b++) {
+            int action = field<int32_t>(hs_cp_shop_buttons[b], 0x0A);
+            if (field<int32_t>(hs_cp_shop_buttons[b], 0x00) != 1 || (action != 1 && action != 4)) continue;
+            int x = hs_cp_panel_x + hs_cp_shop_button_x[hs_cp_shop_button_set * 4 + b] + 1;
+            hs_panel_target* p = o.add(HS_PT_BUTTON, x, top + 1, 0x2c, bottom - top - 1);
+            if (p) { p->value = HS_PB_SHOP + b; p->cx = b; p->cy = action; }  // value: identity for the focus
         }
     }
 

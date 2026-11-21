@@ -1307,3 +1307,15 @@ button is a focus target with `✕ Transmute` (PCSX2, the owner's save).**
 - The D-pad's spatial hops crossed panels freely (up from the cube's top row landed on the helm
   slot); up and down now stay in the focus's half of the screen, and only left and right cross
   between the panels. Linux pad-world script unchanged (all 48 steps).
+
+## 2026-11-21: a vendor's repair buttons by pad
+
+**In short: Charsi's Repair and Repair All buttons are focus targets (`✕ Repair` /
+`✕ Repair all`); Repair All by pad repaired the owner's gear and took the gold (stash 1,648,411 ->
+1,642,692; PCSX2).**
+
+- Read from Inv's own layout: `gaNpcShopButtons` (active when `nSelectedState` is 1; `nActionType`
+  1 repair all, 4 repair, 2 buy, 3 sell, 9 close), `gaNpcShopButtonTable[0]` (how many),
+  `NPCButtonArray[CurrentNpcButtonSelection * 4 + i]` (x), y H-0x6d..H-0x41: the rects
+  `INPUT_InventoryLeftClick` tests. All four statics globalized (cmake/port.cmake). Buy, sell and
+  close stay off the focus: ✕, □ and ○ do them already.

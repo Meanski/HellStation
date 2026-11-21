@@ -156,7 +156,7 @@ enum hs_target_kind {
     HS_PT_ROW,       // a list row (the waypoints; value: its index)
     HS_PT_BUTTON,    // a panel's button (value: hs_panel_button)
 };
-enum hs_panel_button { HS_PB_TRANSMUTE = 1 };
+enum hs_panel_button { HS_PB_TRANSMUTE = 1, HS_PB_SHOP = 2 };  // HS_PB_SHOP + i: a vendor button, cy its action (1 repair all, 4 repair)
 typedef struct hs_panel_target {
     int kind, x, y, w, h;  // top-left rect, frame pixels
     int grid, cx, cy, value;

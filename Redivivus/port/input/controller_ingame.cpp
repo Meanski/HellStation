@@ -718,6 +718,8 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
             prompt(kPadCross, "Open", true);
         } else if (c.kind == HS_PT_BUTTON && c.value == HS_PB_TRANSMUTE) {
             prompt(kPadCross, "Transmute", true);
+        } else if (c.kind == HS_PT_BUTTON && c.value >= HS_PB_SHOP) {
+            prompt(kPadCross, c.cy == 1 ? "Repair all" : "Repair", true);
         }
     }
     prompt(kPadCircle, "Close");

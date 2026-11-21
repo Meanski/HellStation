@@ -361,7 +361,7 @@ Starting values; the owner tunes them on a real pad. Every entry is rebindable.
 5. **Panels**: inventory/stash/cube/vendor cell hopping and quick move, skill tree, waypoint list,
    NPC menus, character stats. First cut 2026-11-21: inventory, body slots, skill tree, skill
    popup, waypoint list, NPC menus, stash and cube quick moves, the cube's Transmute button and a
-   vendor (tabs, buy, sell) by pad on the PS2; a real transmute, the vendor's repair/gamble buttons and the character panel's stat buttons
+   vendor (tabs, buy, sell, repair) by pad on the PS2; a real transmute, gambling and the character panel's stat buttons
    not checked yet.
 6. **Polish**: `input.ini` rebinding, dead zones, per-character skill sidecar, SDL GameController
    adapter, README/doc update. Feel (sensitivity, target stickiness, glow brightness) needs the
