@@ -199,7 +199,7 @@ void Controller::update(const PadState& hardware, int* x, int* y, int frameW, in
         hs_game_set_pad_select(0, -1, -1);
         hs_game_hide_world_cursor(0);
     }
-    if (ctx != Context::Panel) { pfKind_ = 0; panelFree_ = false; }
+    if (ctx != Context::Panel) { pfKind_ = 0; panelFree_ = false; movedFrom_ = -1; }
     // Start+Select hands the game to the virtual mouse (and back), for anything the
     // scheme doesn't cover yet.
     constexpr uint32_t kBoth = kPadStart | kPadSelect;

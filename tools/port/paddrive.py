@@ -7,6 +7,7 @@ the controller's own log ("pad: target ...") says what the soft target picked.
   HSB=build-ps2-os tools/port/paddrive.py hunt 10    # 10 rounds: stick toward the nearest monster, hold cross
   HSB=build-ps2-os tools/port/paddrive.py loot       # pick up what the soft target finds on the ground
   HSB=build-ps2-os tools/port/paddrive.py npc 150    # walk to a monstats NPC class (150 Kashya, 155 Warriv), talk, leave
+  HSB=build-ps2-os tools/port/paddrive.py stash      # open the town stash (object 267), square the focused item across and back
 
 Start the game first (run-pcsx2.sh or run-linux.sh with --script pad-town.txt / load-save-normal.txt).
 """
@@ -119,5 +120,14 @@ elif cmd == "npc":
     press("cross"); wait_frames(40)    # skip the speech, if any
     press("circle"); wait_frames(40)   # leave the menu (selects Cancel)
     print("\n".join(l for l in log().splitlines()[-400:] if l.startswith("pad: context")))
+elif cmd == "stash":
+    dx, dy = walk_to("object", 267, near=12)
+    face(dx, dy); t = last_target(); print("target:", t)
+    if not t or t[:2] != ("object", "267"): sys.exit("the stash isn't the target")
+    press("cross"); wait_frames(120)
+    moves = log().count("pad: quick move")
+    press("square"); wait_frames(40)       # the bag's focused item to the stash
+    press("square"); wait_frames(40)       # the focus stays on that cell; whatever is there goes back
+    print("\n".join(l for l in log().splitlines()[-300:] if l.startswith(("pad: quick move", "pad: panel focus")))[-1200:])
 else:
     sys.exit(__doc__)

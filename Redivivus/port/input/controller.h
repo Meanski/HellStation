@@ -119,6 +119,7 @@ private:
     // Panel state.
     int pfKind_ = 0, pfGrid_ = -1, pfCx_ = -1, pfCy_ = -1, pfValue_ = 0;  // the focus, by identity
     bool panelFree_ = false;           // the right stick moved the cursor off the focus
+    int movedFrom_ = -1;               // a quick move emptied this grid's focused cell: hop to its nearest item
     uint32_t prevPanelButtons_ = 0;
     // The front end's prompt bar for the focused control.
     void front_end_prompts(const hs_game_control* controls, int n, const hs_game_control* focus);

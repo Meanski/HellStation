@@ -464,6 +464,19 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
         for (int i = 0; i < n && f < 0; i++)
             if (t[i].kind == HS_PT_CELL && t[i].grid == pfGrid_ && t[i].cx == pfCx_ && t[i].cy == pfCy_) f = i;
     }
+    // After a quick move (once the item has landed): the nearest item left in that grid, so
+    // the next square moves the next item.
+    if (movedFrom_ >= 0 && stepCount_ == 0 && !v.holding && f >= 0 && t[f].kind == HS_PT_CELL && t[f].grid == movedFrom_) {
+        long fx = t[f].x + t[f].w / 2, fy = t[f].y + t[f].h / 2, bestD = -1;
+        for (int i = 0; i < n; i++) {
+            if (t[i].kind != HS_PT_ITEM || t[i].grid != movedFrom_) continue;
+            long dx = t[i].x + t[i].w / 2 - fx, dy = t[i].y + t[i].h / 2 - fy, d = dx * dx + dy * dy;
+            if (bestD < 0 || d < bestD) { bestD = d; f = i; }
+        }
+        movedFrom_ = -1;
+    } else if (movedFrom_ >= 0 && stepCount_ == 0 && !v.holding) {
+        movedFrom_ = -1;
+    }
     if (f < 0 && n > 0) {
         // Default: the popup's first icon, the first waypoint, the first skill, the bag's first item.
         int want[] = {popup ? HS_PT_ICON : 0, waypoint ? HS_PT_ROW : 0, HS_PT_ITEM, HS_PT_NODE, HS_PT_CELL, HS_PT_BODY, HS_PT_TAB};
@@ -600,6 +613,7 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
         if (px >= 0) {
             later(0, kStepClick, ax, ay);
             later(4, kStepClick, px, py);
+            movedFrom_ = c.grid;
             hs_log("pad: quick move to grid %d at %d,%d", dest, px, py);
         } else {
             hs_log("pad: quick move: no room in grid %d", dest);
