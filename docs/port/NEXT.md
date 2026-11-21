@@ -8,8 +8,14 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
-**2026-11-21: the menus are done by pad, with a native-looking overlay the owner approved;
-next is research for the in-game controls** (see "Next", item 0).
+**2026-11-21 (evening): the game plays by pad on the PS2.** Stick walking, a soft target with
+a glow on the ground, ✕ to attack / talk / use / pick up, the waypoint list and NPC menus by
+D-pad, Select's panels with item hopping: town to a Black Marsh fight and back with pad input
+only (PORTING_LOG, "playing in game by pad"; `tools/port/paddrive.py`). Built on the proposed
+design's defaults: **the owner's four decisions (controller.md, "For the owner to decide")
+are still open**, and the feel needs a real pad.
+
+**2026-11-21: the menus are done by pad, with a native-looking overlay the owner approved.**
 
 **2026-11-20 (end of day): next is the controller system** (see "Next", item 0). The day also
 added the UBSan alignment sweep (`tools/port/sanitize-sweep.sh`, four fixes, clean), PCSX2
@@ -94,8 +100,11 @@ beside the focus, ○ beside the screen's EXIT button (`overrides/controller_ove
 wants everything to look native to Diablo II (light the game's pixels, the game's font and gold,
 prompts inline beside what they act on), never boxes or a legend bar.
 
-**Next session starts with research, not code** (controller.md, "In-game: research before
-building"): how Diablo II: Resurrected on console (the main reference), Diablo on the PS1 and
+**Steps 3-5 have a first cut (2026-11-21 evening); step 3's exit check passes on the PS2.**
+Open: casting from skill slots on the PS2, stash/cube/vendor quick moves, the character
+panel's stat buttons, then step 6 (rebinding, SDL GameController, a per-character sidecar if
+the game's own hotkeys aren't enough). **Research done 2026-11-21; design proposed** (controller.md, "In-game: what
+the console Diablos did" and "In-game design (proposed)"). The research covered: how Diablo II: Resurrected on console (the main reference), Diablo on the PS1 and
 Diablo III on Switch handle targeting and its ground marker, skills on buttons, the belt,
 inventory/stash/vendor navigation, always-visible panel hotkeys, pickup, NPCs and waypoints.
 Turn that into a per-context design (layout, what's drawn, which glyphs where) and show it to the

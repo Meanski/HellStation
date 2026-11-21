@@ -6,18 +6,21 @@ complete controller system, not a pad that drives a mouse. It's hand-written cod
 (`backend/ps2/pad.cpp`) and, for testing on Linux, SDL2 `SDL_GameController` (not written yet) or
 scripted pad steps. USB mouse and keyboard stay fully supported alongside it.
 
-**Status (2026-11-21):** steps 1 and 2 are done, and the overlay exists. Step 1:
-`input/controller.cpp` detects the context and maps buttons to actions,
-`overrides/controller_game.cpp` reads the game state, and `pad` / `context` script steps drive
-and log it. Step 2: every front-end screen is driven by focus, marked and prompted by the
-overlay (`overrides/controller_overlay.cpp`) in the style the owner approved in PCSX2 on
-2026-11-21 (see "Visual style"); `tools/port/scripts/pad-new-character.txt` and
-`pad-load-save.txt` go from the main menu to the Rogue Encampment with pad steps only (Linux
-build; the owner's save on the PS2 too, through the difficulty prompt). The in-game contexts
-still fall back to the virtual mouse (`input/virtual_mouse.cpp`: sticks move a cursor, buttons
-click and send hotkeys; L3+R3 toggles D-pad text entry). **Next: the research in "In-game:
-research before building", then a per-context design for the owner, then step 3.** The plan was
-agreed with the owner on 2026-11-20.
+**Status (2026-11-21, evening):** steps 1 and 2 are done; step 3 passes its exit check and
+steps 4 and 5 have a first cut, built on the defaults of "In-game design (proposed)" while the
+owner's four decisions there are open. Step 1: `input/controller.cpp` detects the context and
+maps buttons to actions, `overrides/controller_game.cpp` reads the game state, and `pad` /
+`context` script steps drive and log it. Step 2: every front-end screen is driven by focus,
+marked and prompted by the overlay (`overrides/controller_overlay.cpp`) in the style the owner
+approved in PCSX2 on 2026-11-21 (see "Visual style"). Steps 3-5: `input/controller_ingame.cpp`
+(world, panels, the game's lists) with `overrides/controller_world.cpp` (targets, hover unit,
+hotkeys, belt) and `controller_panels.cpp` (focus targets). On the PS2 with the owner's save,
+`tools/port/paddrive.py` walks to the waypoint, takes it to the Black Marsh by D-pad, kills
+monsters, picks up gold and talks to Warriv with pad steps only (PORTING_LOG, "playing in game
+by pad"). Start+Select still hands the game to the virtual mouse (`input/virtual_mouse.cpp`)
+for anything the scheme misses. **Next: the owner tries it on a pad and answers the four
+decisions; then skill slots on the PS2, stash/cube/vendor, step 6.** The plan was agreed with
+the owner on 2026-11-20.
 
 ## Prior art (research 2026-11-17)
 
@@ -72,6 +75,21 @@ available for this pass; the Mac pairs are still to check). Globals are bound by
 | Player | `GetPlayerUnit_UI` 00463dd0 | Null outside a game: that is "in game". |
 | Hover unit | `GetSelectedUnit` 00467a10, `SetSelectedUnit_I` 00466de0, `SELECT_UpdateSelectedUnit` 00467ac0 | For soft targeting (step 3). |
 | Unit position, room | `GetCoords` 00620870, `UNITS_GetRoom` 00620bb0 | Used by the `where` step. |
+
+In game (steps 3-5, 2026-11-21; `overrides/controller_world.cpp`, `controller_panels.cpp`):
+
+| What | Where | Notes |
+|-|-|-|
+| Clicks | `ClickMap` (UNIT/Player.cpp), reached from the game's own mouse handlers | Reads the hover unit (`GetSelectedUnit`): a left press on it attacks / opens / talks / picks up; with none it walks to the cursor. Held buttons repeat from the game loop at the cursor's position (`ProcessQueuedPrimaryClick`). So the pad moves the cursor and presses buttons. |
+| Hover unit | `SELECT_UpdateSelectedUnit` (GAME/Select.cpp), wrapped | While the pad aims, `SetSelectedUnit_I` gets the pad's pick. `HitTestScreen(unit, 0, 0, null)` is the game's "selectable at all" test (and `SetSelectedUnit_I` halts on a unit that fails it). |
+| Candidates | `DRLGROOM_GetAdjacentRoomsList`, `pUnitList` / `pRoomNext` | As `SELECT_UpdateSelectedUnit` walks them. Monster kind from monstats (`npc` 0x0D bit 0, `Align` 0x4C); items on the ground are mode 3. |
+| Projection | `GetScreenX/Y` minus `DRAW_GetWorldOffsetX/Y` | The inverse of `SELECT_ScreenToWorldCoords`. |
+| Skill hotkeys | SpellSel `gSpellSelectionSkillIDs` / `...LeftSkillBindings` (owner) / `...RightSkillBindings` (1 = left hand) | Used by `SPELLSEL_ActivateSkillSlot` (the F-keys); bound by `SPELLSEL_HandleSkillSelection` over the popup's icon (packet 0x51; saved in the .d2s by the game). Labels: `SPELLSEL_DrawKeyBindingText` (commands 0x0E-0x15, 0x2E-0x35). |
+| Belt | `GetInvRectFromBeltsTxt(gnBeltPanelState, nScreenMode, ...)`, `INVENTORY_GetItemInBeltSlot` | Keys 1-4 use a column; Shift+1-4 feed the mercenary (`CMD_UseBeltSlotN` reads Shift). |
+| Grids | Inv's `D2GridScreenCoordinates` globals (bag, stash big/classic, cube, vendor) | Items: the inventory list, mode 0, page 0/3/4, static path = top-left cell, items.txt size. |
+| Body slots | Inv `gaPlayerBodySlotScreenCoords[11]` | left, right, top, bottom per body location. |
+| Popup / tree | `gSpellSelGridRegion` (48x48 icons, x and bottom), skill tree row/column offsets and tab rects (`INPUT_SkillTreeLeftClick`) | |
+| Lists | Esc menu and NPC dialogues take the arrow keys and Enter (`INPUT_EscMenuNavigateNext` etc., `INPUT_DialogNavigateUp` etc.); the waypoint list is mouse only: rows 280x30 at (17, 60 + 36 i), act tabs along the top | |
 
 Contexts: none (loading), frontend (D2Win controls, no player), world, panel (inventory, character,
 skill tree, quick skill, shop, stash, cube, waypoints, quests, party, mercenary, help), npcdialog,
@@ -156,50 +174,171 @@ Mechanics: a wrap on `D2GFX_EndScene` (004f6190) draws into `gpRenderBackBufferB
 game's cursor and before the present, so it is identical on SDL and the GS. The controller fills
 an `hs_overlay` (`input/game.h`) each frame; the game side draws it.
 
-## In-game: research before building (next session)
+## In-game: what the console Diablos did (research 2026-11-21)
 
-The world and panels need the same treatment and a lot more design. Before writing code, study
-how these games did it, from footage and their manuals/UI (design references only, no assets):
+Sources are design references only: text, no assets. Where a source didn't say and the claim
+comes from memory of play, it's marked *(unverified)*; check it against footage before relying
+on it.
 
-1. **Diablo II: Resurrected on console (PS4/PS5/Xbox/Switch): the main reference.** The same
-   game rebuilt for a pad. Find out: how targeting works (auto-target cone, stickiness, the
-   target highlight/outline, cycling targets), what marks where you aim on the ground, how
-   skills map to buttons (the radial/assignment UI, the skill-bar glyphs, L1/R1 layers), belt
-   and potion buttons, how the inventory/stash/cube/vendor are navigated (cursor snapping by
-   item, the "action" prompts per item, compare, quick-move), how panel switching works
-   (hotkeys shown on screen at all times, e.g. tab glyphs on the panel edges), the waypoint list,
-   NPC dialogue, picking up items (the item label list), the automap, and what's in the
-   always-visible HUD prompts.
-2. **Diablo (PS1, 1998)**: the original console port of an isometric click-to-move game: how
-   it handled walking, attacking, the belt, spell selection and inventory on a DualShock with
-   PS1-era limits (close to ours).
-3. **Diablo III on Switch / consoles**: direct stick movement, skills on face buttons with the
-   glyphs on the action bar, the radial inventory/menu wheel, auto-targeting and the target
-   ring under enemies, item pickup by walking near.
+**Diablo II: Resurrected, console (the main reference).** From Blizzard's own write-ups
+([Blizzard news](https://news.blizzard.com/en-us/article/23722094/bringing-the-original-diablo-ii-experience-to-console),
+[PlayStation Blog](https://blog.playstation.com/2021/08/13/diablo-ii-resurrected-crafting-the-controller-experience)):
+- *Movement*: the stick steers directly; **pathfinding is off**, so the hero runs into walls.
+  Deflection sets speed. Walk/run is a **toggle** (L3), because "just walking" by stick depth
+  was too hard and walking matters for looting.
+- *Targeting*: no cursor. The stick (the facing) sweeps **a large cone** and ranks monsters,
+  items, interactable objects, players and your corpse, **with priorities per class**
+  (Necromancers weight corpses). **Only the one primary target is shown**: they tried showing
+  every candidate and called it overwhelming. Corpses are never highlighted; a corpse skill
+  takes the nearest. There is no way to cycle targets or aim at the ground: the only way to
+  change target is to move ([player thread](https://us.forums.blizzard.com/en/d2r/t/right-thumbstick-needs-to-be-enabled-to-highlight-loot-console/92729)),
+  and placing area spells (Blizzard) where you want is a standing complaint
+  ([player thread](https://us.forums.blizzard.com/en/d2r/t/fix-controls-suggestions-for-better-game-experience/166632)).
+- *Skills*: buttons cast directly (no left/right-skill swapping), shown in a **tray at the
+  bottom of the HUD** like Diablo III. Six slots on face buttons and triggers, **hold a trigger
+  for six more (12)**; the first slot is also "interact / basic attack". Skills are bound by
+  hovering a skill in the skill tree and pressing the button
+  ([Gamepressure](https://www.gamepressure.com/diablo-ii-resurrected/controls/z5ebf8),
+  [Fextralife](https://diablo2.wiki.fextralife.com/Controls)).
+- *Belt*: **D-pad, one direction per belt column (4)**; a separate input uses a potion on the
+  mercenary. Players complain that refilled columns take whatever potion was last put there.
+- *Loot*: labels appear by distance and time (near items always, fresh drops briefly), so
+  holding "show items" is optional. **Pick up by walking over**; stop among a pile to choose.
+  Players still find picking the right item in a pile fiddly.
+- *Panels*: one console UI for inventory, stash, quest log, skill tree and settings, with a
+  **round cursor moved by the left stick**; R3 auto-sorts, a button drops the held item
+  ([Gamepressure](https://www.gamepressure.com/diablo-ii-resurrected/controls/z5ebf8)). The inventory
+  stays D2's grid, not a list. Reviewers call stash/cube/vendor work the worst part on a pad
+  (selling small items, moving cube contents). Panel tabs switch on the shoulders and prompts
+  show what each button does *(unverified)*.
+- *Friction to avoid*: identifying is hover-tome, hold, then each item; Cain opens gossip
+  first; leaving takes several presses.
 
-Then write down, per context (world, inventory, stash/cube/vendor, skill tree, waypoint, NPC,
-quest log, automap, Esc menu): the layout, what's drawn on screen, and which button glyphs are
-shown where. The owner's stated wants so far: a glowing mark on the ground where you're
-targeting; panels like the inventory with their hotkeys always shown on screen; the same
-native-looking style as the menus. Present that to the owner before building step 3.
+**Diablo (PS1, 1998).** Direct stick/D-pad movement instead of click-to-move; **auto-target
+locks onto the nearest enemy** and can't be turned off; a spell is toggled on one button and
+cast on another, with the spell book on a shoulder combo; the belt and inventory sit behind
+shoulder combos ([PSX Datacenter, SLUS-00619](https://psxdatacenter.com/games/U/D/SLUS-00619.html),
+[SLPS-01416](https://psxdatacenter.com/games/J/D/SLPS-01416.html)). The lesson for a DualShock-era pad:
+a modifier shoulder doubles the buttons, and nearest-enemy targeting is enough for melee.
+
+**Diablo III, consoles.** Stick movement, skills straight on face buttons and triggers, a
+potion on a shoulder, an evade roll on the right stick; standing still lets you focus one
+monster and **an arrow marks the locked target**; inventory is a radial menu built for the pad;
+**D-pad up cycles the last items picked up** so you can equip without opening the inventory
+([Diablo III guide](https://eu.diablo3.com/en/game/guide/gameplay/fundamentals),
+[Engadget](https://www.engadget.com/2013-05-16-take-a-peek-at-diablo-3s-new-menu-system-controls-for-ps3-ps4.html),
+[Digital Trends](https://digitaltrends.com/?p=482175)). The radial
+inventory was called slower than PC's but workable.
+
+**DevilutionX (Diablo 1 port).** Health potion on L1, mana on R1; A attacks the nearest, X picks
+up and opens; Start/Select as modifiers for spell hotkeys and panels; the right stick drives the
+automap or a fallback mouse ([scheme](https://github-wiki-see.page/m/diasurgical/DevilutionX/wiki/Game-Controller-Scheme)).
+**d2decomped** (1.14d, GPL docs only): soft target held until it dies, leaves range or the aim
+clearly moves; with nothing in the cone the primary action never attacks the empty air behind
+you; attacks never pick up loot.
+
+What we take from it: D2R's cone targeting with one shown target, direct casting from buttons,
+a modifier shoulder for a second set, belt on the D-pad, walk-over-style pickup made explicit.
+What we fix where D2R drew complaints: a way to pick between items in a pile (D-pad cycles
+labels while R3 shows items), the right stick as an aim override for ground spells, potions
+that don't take the stick thumb, identify in one press.
+
+## In-game design (proposed 2026-11-21, for the owner to approve)
+
+Built on 1.14d's own mechanics so the game keeps doing the work: the game has a left and a
+right skill and **16 skill hotkeys** (the F-keys, assigned by hovering a skill in the
+quick-skill popup and pressing the key, and saved in the `.d2s` by the game itself). A pad slot
+*is* a game hotkey, so slots need no sidecar file and survive into a mouse session.
+
+### World
+
+| Button | Does | Drawn |
+|-|-|-|
+| Left stick | Walk/run where it points (a move target ahead, refreshed while held) | — |
+| ✕ | Left skill on the target; on an NPC, object, item, portal or waypoint: interact | glyph on the left skill icon |
+| □ ○ △ R1 R2 | Slots 1–5: cast that slot's skill at the target (it becomes the right skill, as the F-key does) | glyph on each icon of the tray |
+| hold L1 | Second set: □ ○ △ R1 R2 are slots 6–10; D-pad feeds the mercenary | the tray shows set 2 while held |
+| D-pad | Belt columns 1–4 (left, up, right, down follow the belt's left-to-right order) | small arrow glyphs under the 4 belt slots |
+| L2 | Swap weapons (W) | — |
+| L3 | Walk/run toggle | — |
+| R3 tap / hold | Automap / show item labels (while held, D-pad cycles them, ✕ picks one up) | — |
+| Right stick | Aim override: moves the target point (ground spells, picking a far target); release returns to auto | the glow follows it |
+| Start | Game menu (Esc) | — |
+| Select | Open the panels (inventory + character) | — |
+
+- **Targeting**: the best candidate in a cone around the stick (or the facing when the stick
+  is idle), scored by angle first and distance second; sticky until it dies, leaves range or
+  the stick clearly points elsewhere. Monsters first while fighting, then items, objects, NPCs,
+  waypoints and portals; corpses only for corpse skills, never shown. The choice is fed to the
+  game as its hover unit, so the **game draws its own** name and health bar, exactly as with a
+  mouse. Nothing in the cone: ✕ does nothing (never swings at air behind you).
+- **Ground glow** under the one target (the class-portrait glow): ember red under a monster,
+  gold under anything you can use. Sized to the unit. With the right stick, a smaller glow marks
+  the ground point. Only one glow on screen, ever (D2R's lesson).
+- **Skill tray**: D2's bottom bar has no room at 640x480, so the tray is **the game's own skill
+  icons in a short row above the right skill icon**, each with its gem glyph in the corner,
+  shown while L1 is held, for 2 s after a slot is used, and for 2 s after a set change. With
+  no slots bound, it shows nothing. **Binding**: open the game's quick-skill popup (right skill
+  icon, or R2 held over nothing), focus an icon with the D-pad, press a slot button: the glyph
+  appears on that icon in place of D2's `F1` label.
+- **Belt**: the four arrow glyphs sit under the belt slots all the time (the "hotkeys always on
+  screen" want), dimmed when the column is empty.
+
+### Panels (inventory, character, skill tree, quests, mercenary)
+
+- **Opening and switching**: Select opens inventory + character. **L1/R1 page through the
+  panels as tabs**: Character, Mercenary, Quests on the left half; Inventory, Skill tree on the
+  right. At each panel's top corners the next/previous panel is named with its glyph, `L1
+  Character` / `R1 Skills`, in gold Font16 like the menus: that's the always-visible hotkey
+  line. ○ sits beside the panel's own close button and closes; Start closes all.
+- **Inventory, belt, stash, cube**: the D-pad hops **item to item** (the nearest item in that
+  direction; empty cells only when nothing else is that way, so you can still place things);
+  the left stick hops cells. The focused item lights up like a menu button and the game shows
+  its own tooltip. **The prompts for that item go at the bottom of the game's tooltip**, only
+  what applies: `✕ Pick up` / `✕ Place`, `□ To stash` / `□ To cube` / `□ Sell` (where the
+  other side is open), `△ Use` (drink, read, open cube, identify with a tome in the bag: one
+  press), `R3 Drop`. Holding an item: the focus shows where it would land, lit warm if it fits.
+- **Vendor**: L1/R1 page the vendor's tabs while the focus is on its side; D-pad crosses from
+  the inventory to the vendor grid at the edge; ✕ buys or sells via the game's own click, □
+  sells straight from the inventory. Repair / Repair all and the gamble/heal buttons are focus
+  targets like menu buttons.
+- **Skill tree**: D-pad hops nodes along the tree; ✕ spends a point; a slot button binds the
+  skill (as in the quick-skill popup); L1/R1 change tab within the tree only after the last
+  panel tab (to be tried: or △ for tree tabs).
+- **Character panel**: the focus hops the stat `+` buttons; ✕ spends.
+
+### Lists (waypoints, NPC menus, quest log, Esc menu)
+
+All the game's own lists and buttons: Up/Down moves the focus, ✕ chooses, ○ backs out, using
+the menus' glow and inline `✕` prompt. Waypoints: L1/R1 change act tab (glyphs beside the
+tabs). NPC menus: the focus starts on the most useful line (Trade, Identify for Cain,
+Resurrect), not Talk. Quest log: L1/R1 change act.
+
+### For the owner to decide
+
+1. **Skill tray placement**: above the right skill icon while needed (proposed), or always shown.
+2. **Panels as tabs on L1/R1** (proposed), or a Select wheel like D3's radial.
+3. **Pickup**: ✕ on the targeted item (proposed; works with 1.14d's click-to-pick-up), or
+   D2R's walk-over pickup (more code: the game picks up only on a click).
+4. **Glow colours**: ember red for monsters, gold for the rest (proposed), or gold for all.
 
 ## Default layout (DualShock 2)
 
 | Input | Front end | World | Panels |
 |-|-|-|-|
 | Left stick | Move focus | Walk | Move cursor/focus |
-| Right stick | — | Aim override / free cursor | Fine cursor |
-| D-pad | Move focus | Belt 1–4 (L1: 5–8) | Hop cell / entry |
+| Right stick | — | Aim override | Fine cursor |
+| D-pad | Move focus | Belt 1–4 (L1: feed the mercenary) | Hop item / entry |
 | ✕ | Activate | Interact / primary on target | Click / place |
-| ○ | Back | Skill slot | Close |
-| □ | — | Skill slot | Quick move |
-| △ | — | Skill slot | Details |
-| R1 | — | Skill slot | Next tab |
-| L1 (hold) | — | Second skill set / belt 5–8 | Previous tab |
-| R2 | — | Right skill on target | — |
+| ○ | Back | Skill slot 2 | Close |
+| □ | — | Skill slot 1 | Quick move |
+| △ | — | Skill slot 3 | Use |
+| R1 | — | Skill slot 4 | Next panel / tab |
+| L1 (hold) | — | Second skill set / feed mercenary | Previous panel / tab |
+| R2 | — | Skill slot 5 | — |
 | L2 | — | Swap weapons | — |
-| L3 / R3 | — | Run toggle / show items | — |
-| Start / Select | Esc / — | Game menu / panel wheel | Close all / — |
+| L3 / R3 | — | Run toggle / automap (tap), show items (hold) | — / Drop |
+| Start / Select | Esc / — | Game menu / open panels | Close all / — |
 
 Starting values; the owner tunes them on a real pad. Every entry is rebindable.
 
@@ -214,10 +353,15 @@ Starting values; the owner tunes them on a real pad. Every entry is rebindable.
 2. **Front-end menus.** Control hopping with a highlight on every front-end screen. Exit: from boot
    to Rogue Encampment with only pad steps (new character and loading a save). Done 2026-11-21.
 3. **Walking, targeting, ground glow, ✕ interact.** Exit: script walks to the waypoint, uses it,
-   kills monsters in Black Marsh, picks up an item, talks to an NPC.
-4. **Skill slots with glyphs, belt, L2 swap, panel wheel / hotkeys.**
+   kills monsters in Black Marsh, picks up an item, talks to an NPC. Passed 2026-11-21 on the
+   PS2 (`tools/port/paddrive.py`).
+4. **Skill slots with glyphs, belt, L2 swap, panel wheel / hotkeys.** First cut 2026-11-21:
+   slots are the game's skill hotkeys, bound from the skill popup (L1+L2); belt glyphs; L2 swap;
+   Select and L1/R1 for the panels. Casting a slot isn't checked on the PS2 yet.
 5. **Panels**: inventory/stash/cube/vendor cell hopping and quick move, skill tree, waypoint list,
-   NPC menus, character stats.
+   NPC menus, character stats. First cut 2026-11-21: inventory, body slots, skill tree, skill
+   popup, waypoint list and NPC menus by pad on the PS2; stash/cube/vendor and the character
+   panel's stat buttons not checked yet.
 6. **Polish**: `input.ini` rebinding, dead zones, per-character skill sidecar, SDL GameController
    adapter, README/doc update. Feel (sensitivity, target stickiness, glow brightness) needs the
    owner with a pad: ship defaults, then tune.

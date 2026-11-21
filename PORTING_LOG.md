@@ -1201,3 +1201,46 @@ owner in PCSX2; menus still 40 ms a frame on the PS2.**
 - Follow-up (owner): ○ now sits beside the screen's own back button (EXIT, CANCEL) as a symbol
   alone; `○ Back` near the bottom edge only where the back button has no label or is off screen
   (the difficulty prompt).
+
+## 2026-11-21: playing in game by pad (controller steps 3-5, first cut)
+
+**In short: on the PS2 (PCSX2, retail 32 MB, the owner's save) a run now goes from town to a
+fight in the Black Marsh and back with pad input only: the left stick walks, a soft target
+lights the ground under one unit (ember red for a monster, gold for the rest), ✕ attacks /
+talks / takes the waypoint / picks up, the D-pad picks the waypoint row, Select opens the
+panels and the D-pad hops the inventory. Step 3's exit check passes; steps 4 and 5 have a
+first cut. Built on the proposed design's defaults while the owner's four decisions are open.**
+
+- How it drives the game: the controller moves the cursor and presses buttons exactly as a mouse
+  does, and makes its pick the game's hover unit (a wrap on `SELECT_UpdateSelectedUnit`, after
+  the game's own `HitTestScreen(unit, 0, 0, null)` check), so the game's own click handling,
+  names and health bars apply (`input/controller_ingame.cpp`, `overrides/controller_world.cpp`).
+  Skill slots are the game's 16 skill hotkeys (saved in the `.d2s` by the game); their `F1`
+  labels on the icons become pad glyphs (`SPELLSEL_DrawKeyBindingText` replaced). Panels: the
+  focus targets are read from the game's own layout every frame (`overrides/controller_panels.cpp`:
+  grids, items, body slots, the skill popup, the skill tree, waypoint rows).
+- `tools/port/paddrive.py` plays it with `pad` steps only (`wp`, `hunt N`, `loot N`, `npc CLASS`);
+  `PAD=1 tools/port/sanitize-sweep.sh` runs the same under UBSan.
+- Found and fixed while checking on the PS2:
+  - **NPC menus ignored ✕ and ○.** The controller sent Enter, but `DIALOG_HandleEnterKeyEvent`
+    (UI/Dialog.cpp) swallows Enter in an NPC's menu whenever Enter is bound to the chat command,
+    which it is by default. The controller now calls the selected line's `fpOnClick` as
+    `INPUT_DialogEnterKey` does (`hs_game_dialog_choose`). Checked: ✕ Talk opens Warriv's topics,
+    ○ backs out to his menu, ○ again leaves.
+  - **✕ took the waypoint instead of the monster beside it** (the hero went back to town mid-fight):
+    while a monster is in the cone, only monsters are targets now (D2R's "monsters first").
+  - **A target off the screen's edge** (x 659 of 640) was picked over monsters in view: only units
+    on screen are candidates.
+  - **R3 (show items) kept the facing cone**, and drops land behind the hero after a fight: with
+    items shown the nearest item anywhere is the target.
+- Measured (PCSX2, retail heap, Black Marsh): 6-12 rounds a run with a monster targeted and ✕ held;
+  two gold piles picked up by ✕ on the targeted item; frame pacing unchanged (40 ms a frame in town;
+  fights still drop to 2-4 FPS during sprite decodes, as before).
+- Screenshots (PCSX2, the owner's save): `docs/devlog/2026-11-21-pad-target-glow.png` (the glow
+  under a skeleton in the Black Marsh), `docs/devlog/2026-11-21-pad-inventory.png` (Select's
+  panels: L1/R1 panel names, the focused boots with `✕ Take off`), `docs/devlog/2026-11-21-pad-loot.png`
+  (the targeted gold's label after a fight).
+- Not checked yet: using and binding skill slots (Linux frames show the skill popup opened by
+  L1+L2 with the slot glyphs beside the focus; no script has bound or cast one), the stash/cube/vendor quick moves on
+  the PS2, the skill tree's ✕ Learn with points to spend, a real DualShock 2 (feel: stick dead
+  zones, target stickiness, glow brightness).
