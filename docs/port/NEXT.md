@@ -11,7 +11,9 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 **2026-11-21 (evening): the game plays by pad on the PS2.** Stick walking, a soft target with
 a glow on the ground, ✕ to attack / talk / use / pick up, the waypoint list and NPC menus by
 D-pad, Select's panels with item hopping: town to a Black Marsh fight and back with pad input
-only (PORTING_LOG, "playing in game by pad"; `tools/port/paddrive.py`). Built on the proposed
+only (PORTING_LOG, "playing in game by pad"; `tools/port/paddrive.py`). Later that night: skill
+slots bind and cast, the stash, cube (with Transmute) and vendors (tabs, buy, sell, repair) all
+by pad. Footage: `~/Movies/HellStation/2026-11-21-pad-play.mp4` (local). Built on the proposed
 design's defaults: **the owner's four decisions (controller.md, "For the owner to decide")
 are still open**, and the feel needs a real pad.
 
