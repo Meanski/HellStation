@@ -1,12 +1,33 @@
 # Handoff: where HellStation stands and what's next
 
-Written 2026-11-18, rewritten at the end of 2026-11-19, updated through 2026-11-21, for whoever picks the work up next (the
+Written 2026-11-18, rewritten at the end of 2026-11-19, updated through 2026-11-25, for whoever picks the work up next (the
 owner is changing Claude accounts, so assume no memory of earlier sessions: everything needed is in
 the repo). Read [AGENTS.md](../../AGENTS.md) first (the contract), then this. The full history is
 in [PORTING_LOG.md](../../PORTING_LOG.md); each entry opens with an "In short:" line. The task list
 is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
+
+**2026-11-25: where it stands, and real hardware next.** The controller system's steps 1-5
+work on the PS2 by scripted pad input (below). It is paused, not finished: the owner can't test
+it by hand yet, so no more feel work until a real DualShock 2 is on a console. The owner is
+buying a slim **SCPH-70002** (AU/NZ PAL, real IOP, Ethernet) with a FreeMcBoot card; the plan,
+boot routes (ps2link first, then the ISO through OPL) and what to check are in
+[hardware.md](hardware.md). Nothing has run on hardware yet.
+
+Open, in order:
+1. **Before the console arrives** (hardware.md, "To do before it arrives"): logging that
+   doesn't retry `host:` on every line on a disc/OPL boot (log to `mc0:` or keep the ring),
+   a `run-ps2link.sh`, optionally a `mass:` (USB) data path.
+2. **On the console**: the first-boot checklist in hardware.md (CPU check, address errors,
+   sound, speed, memory), then the controller by hand.
+3. **Controller, left for a real pad**: the owner's four decisions (controller.md, "For the
+   owner to decide"; built on the proposed defaults); feel tuning; a real cube recipe through
+   Transmute (the button's click isn't confirmed); gambling; the character panel's stat
+   buttons (needs a save with points); ✕ on a wandering NPC from ~220 px once didn't open the
+   menu; some prompts overlap game text (skill popup's bottom row, the vendor grid); step 6
+   (`input.ini` rebinding, SDL GameController for the Linux build).
+4. Then the parked list under "Next" (sound encoding, memory for speed, fights, disc loads).
 
 **2026-11-21 (evening): the game plays by pad on the PS2.** Stick walking, a soft target with
 a glow on the ground, ✕ to attack / talk / use / pick up, the waypoint list and NPC menus by
@@ -148,7 +169,7 @@ a disc boot (L2 gets only ~300 KiB there).
    on the IOP: 12 s into town, walking stalls up to 4 s. Next would be laying files out so what
    loads together sits together. Real hardware can't boot a burned DVD-R without a modchip or FreeMcBoot+ESR; USB/HDD
    loading (OPL) is the practical way onto a console and may be worth supporting.
-5. **Real hardware**: unaligned loads fault there, where PCSX2 reads wrong data quietly.
+5. **Real hardware** (plan: [hardware.md](hardware.md)): unaligned loads fault there, where PCSX2 reads wrong data quietly.
    `tools/port/sanitize-sweep.sh` (Linux UBSan build at the PS2's 640x480) found four in
    town/waypoint/fight paths, now fixed, and is clean; widen it to other acts, trading, the
    stash and other classes; null
