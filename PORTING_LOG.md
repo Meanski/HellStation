@@ -1319,3 +1319,122 @@ button is a focus target with `✕ Transmute` (PCSX2, the owner's save).**
   `NPCButtonArray[CurrentNpcButtonSelection * 4 + i]` (x), y H-0x6d..H-0x41: the rects
   `INPUT_InventoryLeftClick` tests. All four statics globalized (cmake/port.cmake). Buy, sell and
   close stay off the focus: ✕, □ and ○ do them already.
+
+## 2026-11-25: ready for a console: crash report, log without a host, card deletes
+
+**In short: a crash on the PS2 now leaves a report (registers, return addresses, the log written
+out, a screen saying where the log is); a disc/OPL boot logs to `mc0:/HELLSTAT/hs.log`; and
+deleting on the memory card works. It used to make a folder, which is why the automap
+(`<char>.ma0`) was never saved on a disc boot.** Done in PCSX2 2.8.2 (owner's BIOS), while the
+controller waits for a real pad.
+
+- **Crash report** (`backend/ps2/crash.cpp`, ps2sdk's libeedebug + libdebug, ~39 KiB of heap).
+  PCSX2 reads misaligned words quietly and logs null reads as "TLB Miss"; a console raises an
+  exception, and with nothing installed a disc boot would stop on a frozen frame and leave
+  nothing. Now TLB, address, bus, breakpoint, reserved-instruction, overflow and trap
+  exceptions copy the registers and resume the thread in a report routine on a stack of its own:
+  `HellStation CRASH: <cause>` with EPC/BadVAddr/RA/SP and the argument/saved registers,
+  `HS-FRAME` lines (EPC, RA, then each return address on the stack that follows a call), the log
+  written out, the registers on screen. `tools/port/symbolize.sh <log> build-ps2-os/d2.elf`
+  (inside `ps2.sh`) resolves the frames. Coprocessor-unusable is left alone in case the kernel
+  switches FPU/VU0 state lazily.
+  Tested with a `crash-test` file in the run folder (`trap`, `break`, `fetch`, `load`): `trap`
+  gives the report, the screen and frames that resolve to `crash_test` -> `main` -> `_main`, both
+  over `host:` and on a disc boot with the log on the card. PCSX2 can't test the rest: a
+  misaligned load reads `05040302` without faulting, and a jump to a misaligned address stops
+  the emulator ("R5900 Exception: Jump to unaligned address"). Null and misaligned faults are
+  for the console to show.
+- **Logging** (`backend/ps2/main.cpp`). The log file is picked once in `main()` instead of
+  retrying `open("host:hs.log")` on every line: `host:` if it opens (PCSX2, ps2link; a disc boot
+  tries it once too, so PCSX2's `--iso` runs still log beside the image), else on a disc boot
+  `mc0:/HELLSTAT/hs.log`, written in 8 KiB batches, closed after each batch, capped at
+  512 KiB, else the RAM ring only. A `log-to-card` file in the run folder forces the card in
+  PCSX2. Disc boot to town with the card log: 25,238 of 25,282 bytes on the card (the last line
+  was still waiting for its batch), town at 40.0 ms a frame as before.
+  ps2sdk's `sio_puts` spins on the serial FIFO with no time limit (disassembled: `lw 0x1000F130`
+  until the full bit clears). On a console the UART sends every byte at its baud rate, cable or
+  not (~9 ms a line at 115200, which PCSX2 doesn't charge), and a UART nobody set up may never
+  drain. The serial copy now gives up for good after a byte waits 2 ms. stdout gets lines only
+  on host boots (ps2client shows them).
+- **Deleting on the card made folders.** `tools/port/mcread.py` (new; reads files out of a PCSX2
+  card image or a dump) showed empty folders named `hs.log`, `Hellstation.ma0` and an old game
+  log `D2261119.txt`, which was a 796-byte file one run earlier. A probe on a disc boot:
+  `unlink()` of a card file returned 0 and left an empty folder of that name; `unlink()` of a
+  missing path returned 0 and made one; libmc's `mcDelete` deleted properly. `unlink()` is
+  ps2sdk's `fioRemove` (FILEIO RPC 6, checked in libcglue's path-ops table) to the BIOS's FILEIO.
+  Whether the RPC number or the module is at fault isn't settled; the "unlink on host: left a
+  directory" note in files.cpp was the same thing. Card deletes now go through `mcDelete`
+  (`backend/ps2/card.cpp`): `hs_file_delete` and the replace-instead-of-O_TRUNC path. That path
+  deleted unconditionally, so a file the game first creates with CREATE_ALWAYS came out a
+  folder and the write failed; the automap was one. After the fix: Save and Exit on a disc boot wrote
+  `Hellstation.ma0` (4,914 bytes; it had been a folder) and a `Hellstation.d2s` whose length and
+  checksum are right. The old folder was cleared by the same delete. Saves that shrink no longer
+  keep a stale tail: the old file is really gone before the new one is written.
+  Still open: `host:` deletes (ps2link boots on a console keep saves on the Mac) go through the
+  same FILEIO remove with nothing else to call; `hs_file_delete` checks first (as before), so a
+  missing file isn't made a folder there, but whether an existing one is deleted is unchecked. Loading
+  ps2sdk's `iomanX`/`fileXio` would replace FILEIO for everything. Renames on the card are
+  unchecked too.
+- Left on the PCSX2 card from the probe: empty folders `HELLSTAT/p1.txt` and
+  `HELLSTAT/p3-missing.txt` (harmless; the PS2 browser deletes them with HELLSTAT).
+- **`tools/port/run-ps2link.sh`** (new, not yet run against a console): stages the run folder as
+  `run-pcsx2.sh` does and boots the ELF with `ps2client execee host:d2.elf` from that folder, so
+  `host:` serves data, saves, `hs.log` and live input exactly as under PCSX2. Needs a native
+  macOS ps2client (the console connects back to it). Unchecked until the console arrives:
+  whether ps2client's `-t` is the whole run or an idle timeout, and whether ps2link's `host:`
+  follows the `data/` symlink.
+- **Seen in passing, not from this work: a long session slows to 2-4 FPS.** In a PCSX2 session
+  with the owner's Sorceress, after many waypoint trips and teleports, frames averaged 417 ms,
+  then 345 ms. In 500 frames the IOP sprite copy (L2) served ~27,000 hits at 2.2 ms each while
+  the 2 MB sprite cache thrashed and the heap was full (23,603 of 24,879 KiB taken). Same story
+  as NEXT.md's "memory for speed": too little sprite cache for what's on screen. Why it builds
+  up over a session (rather than in one busy fight) isn't measured.
+
+## 2026-11-25: the all-acts sweep: no alignment reports, one use-after-free, a heap failure
+
+**In short: the alignment sweep now walks every act (`drive.py acts`), and its Linux runs found
+no new misaligned access but crashed twice in the same place: the sprite cache can free the
+frame it just handed out. A guard is in (`overrides/sprite_frame_check.cpp`); on the PS2 the
+same route ran out of heap in the Cold Plains, and that halt (and every Fog halt) now reaches
+the crash screen.**
+
+- **`drive.py acts N`**: each act's town by waypoint, the list's second destination, N hunting
+  rounds, back to the waypoint it arrived at (teleporting to the arrival point, `go_back`), on to
+  the next act. `ACTS=1 tools/port/sanitize-sweep.sh N` runs it on the Linux UBSan build.
+  Two harness bugs fixed on the way: the sweep waited for "step 4" in the *previous* run's
+  `hs.log` (run-linux.sh clears it in the background) and drove the main menu; and the game's
+  container wasn't stopped at the end (now named `hs-sweep` via `HS_CONTAINER` in
+  `linux-i386.sh`, and stopped by name).
+- **Alignment: clean.** Three runs, Act 1 town, Cold Plains, Act 2 town and Sewers: 0 UBSan
+  reports. Acts 3-5, the stash, trading and other classes are still untested (the runs stopped
+  at the crash below).
+- **Use after free in the sprite cache.** Both crashes: `GetDC6OffsetY` (CelCmp.cpp:2280) <-
+  `GFXUTIL_CalcMaxSpriteHeight` <- `DrawUnitShadows`, reading the frame block
+  `SPRITECACHE_GetOrLoadSprite` had just returned, at an unmapped address (0x49ac81de in the Cold
+  Plains, 0x53c75a50 in the Act 2 sewers). Reading the generated code: after it finds the frame
+  block, the call can go on to load a converted copy (`LoadSpriteWithConversion` ->
+  `LoadCelAndCache`/`LoadDCCAndCache`), whose `SPRITECACHE_AllocEntry2` evicts least recently
+  used sprites until the copy fits; under the 2 MB cap that can be the sprite the block points
+  into. Linux unmaps big freed blocks, so it faults; the PS2 heap would hand back freed memory
+  and the game would draw from it. Not proven which sprite was evicted: the Linux build can't
+  link at the moment (Docker's memory, below), and the PS2 run below died before a fight.
+  The guard: the exact-size allocator records frees and allocations while the call runs
+  (`hs_fog_watch_frees`; decoded sprites are all exact-size), and a block in freed memory is
+  logged (`sprite frame check:`), loaded again, and skipped as "not loaded" if still stale. A
+  first version counted frees only and fired on every first load in town (a decode frees a
+  scratch block and allocates the result at the same address); counting allocations fixed that:
+  0 lines from boot to the Cold Plains. Whether it fires where the crashes were is the next run.
+- **PS2: out of heap in the Cold Plains.** `drive.py acts 3` on `build-ps2-os` (the owner's
+  Sorceress, mercenary along): arriving at the Cold Plains, `malloc(106 KiB)` and then
+  `memalign(512 KiB)` failed with 289 KiB free, the largest piece 61 KiB (24,585 of 24,875 KiB
+  in use; sprite cache 2,045/2,048 KiB, tile LRU 87% of 2 MB, Fog exact-size 13,860 KiB live),
+  and Fog halted (line 800). Fragmentation, as NEXT.md's "memory for speed" warns. A console
+  would hit it too.
+- **Fog halts reach the crash screen.** The EE's `hs_backtrace` was a stub, so a Fog halt (the
+  one above) logged one line and the game exited: on a console, a frozen frame. It now logs
+  the return addresses on the stack (`HS-FRAME`, as the crash report does) and, for a Fog halt
+  or RaiseException, stops on the crash screen. `crash-test` takes `halt` to try it: in PCSX2,
+  frames `crash_test` -> `main` -> `_main` and "HellStation stopped: Fog halt".
+- **The Linux UBSan build no longer links**: ld is killed (signal 9) even with
+  `--no-keep-memory --reduce-memory-overheads -S`; Docker has 2.9 GB available with the owner's
+  other containers up, and swap is full. Its `d2` is a 0-byte file until a link succeeds.

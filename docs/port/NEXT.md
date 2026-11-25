@@ -15,10 +15,20 @@ buying a slim **SCPH-70002** (AU/NZ PAL, real IOP, Ethernet) with a FreeMcBoot c
 boot routes (ps2link first, then the ISO through OPL) and what to check are in
 [hardware.md](hardware.md). Nothing has run on hardware yet.
 
+**2026-11-25 (later): ready for a console, part one.** A crash report (registers, return
+addresses, the log written out, a screen), a disc boot's log on the memory card, and card
+deletes that work (they made folders, so the automap was never saved on a disc boot).
+PORTING_LOG, "ready for a console"; `tools/port/mcread.py` reads files off a card image.
+Then the all-acts sweep: no alignment reports, a sprite-cache use-after-free (guarded), the PS2
+out of heap in the Cold Plains, and Fog halts on the crash screen (PORTING_LOG, "the all-acts sweep").
+
 Open, in order:
-1. **Before the console arrives** (hardware.md, "To do before it arrives"): logging that
-   doesn't retry `host:` on every line on a disc/OPL boot (log to `mc0:` or keep the ring),
-   a `run-ps2link.sh`, optionally a `mass:` (USB) data path.
+1. **Before the console arrives** (hardware.md, "To do before it arrives"): `run-ps2link.sh`
+   is written (untested); `host:` deletes over ps2link; the all-acts sweep
+   (`ACTS=1 tools/port/sanitize-sweep.sh 3`) once the Linux UBSan build links again, to see the
+   sprite-cache guard fire where the use-after-free crashed and to reach acts 3-5, the stash,
+   trading, other classes; the PS2 heap failure in the Cold Plains (PORTING_LOG, "the all-acts
+   sweep"); optionally a `mass:` (USB) data path.
 2. **On the console**: the first-boot checklist in hardware.md (CPU check, address errors,
    sound, speed, memory), then the controller by hand.
 3. **Controller, left for a real pad**: the owner's four decisions (controller.md, "For the

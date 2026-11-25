@@ -36,8 +36,8 @@ Ethernet cable, an original DualShock 2.
 3. `host:` is then the Mac over the network: data, `hs.log`, `input.txt` scripts and
    `live.txt` steps all work as in PCSX2. Loads will be slower (network file reads).
 
-Not yet in `tools/port/`: a `run-ps2link.sh` that does what `run-pcsx2.sh` does (run folder,
-script, log) against a console. `ps2client` isn't in the ps2dev image's PATH yet either; check.
+`tools/port/run-ps2link.sh` does this with the run folder, scripts and log of `run-pcsx2.sh`
+(see "To do before it arrives").
 
 ### B. The disc image through OPL (what a player would do)
 
@@ -53,15 +53,25 @@ Untested: whether our IOP module and the disc read cache work under OPL's CDVD e
 
 ## To do before it arrives
 
-1. **Logging without a host.** `hs_log` (`backend/ps2/main.cpp`) tries `open("host:hs.log")`
-   on every call until it succeeds. On a disc or OPL boot with no host that is a failed open
-   per log line (cost unknown on hardware). Try once; on a disc boot write the log to
-   `mc0:/HELLSTAT/hs.log` instead (capped; the card is 8 MB) or keep the RAM ring only and
-   dump it on exit. The serial port (`sio_puts`) needs soldering; don't count on it.
-2. **USB data path (`mass:`), optional.** Loading the MPQs straight from a USB stick with
+1. ~~**Logging without a host.**~~ Done 2026-11-25 (PORTING_LOG): the log file is picked once;
+   a disc/OPL boot with no host logs to `mc0:/HELLSTAT/hs.log` (8 KiB batches, 512 KiB cap). Read
+   it with uLaunchELF (copy to USB), or from a card dump with `tools/port/mcread.py`. The serial
+   copy gives up if the UART stalls.
+2. ~~**A crash report.**~~ Done 2026-11-25: address errors, null reads (TLB misses), bus
+   errors and traps log the registers and return addresses, write the log out and show the
+   registers on screen (`backend/ps2/crash.cpp`). `tools/port/symbolize.sh <log>
+   build-ps2-os/d2.elf` (inside `tools/port/ps2.sh`) names the frames.
+3. **USB data path (`mass:`), optional.** Loading the MPQs straight from a USB stick with
    `bdm`/`usbmass_bd` IRX modules, without OPL or a disc image. Needs the IRXs embedded like
    `hsaudio.irx`, and `hs_data_dir()` choosing `mass:` when booted from it.
-3. **`run-ps2link.sh`** (above).
+4. ~~**`run-ps2link.sh`**~~ Written 2026-11-25, untested: `tools/port/run-ps2link.sh --ip <console>
+   [--script steps.txt] [--crash-test load]` stages the run folder as `run-pcsx2.sh` does and
+   serves `host:` from it with a **native** `ps2client` (build it from github.com/ps2dev/ps2client;
+   the one in the ps2dev image is Linux and sits behind Docker's NAT). Unchecked until the console
+   is here: ps2client's `-t` semantics, and whether `host:` follows the `data/` symlink.
+5. **`host:` deletes.** On a ps2link boot the saves live on the Mac through `host:`, and
+   deleting goes through the same FILEIO remove that made folders on the card (PORTING_LOG,
+   2026-11-25). Check that deleting a character works over ps2link, or load `iomanX`/`fileXio`.
 
 ## What to check on the first boot
 
@@ -70,8 +80,11 @@ Untested: whether our IOP module and the disc read cache work under OPL's CDVD e
   correct. PORTING_LOG "2026-11-17: units teleporting in town" has the probe.
 - **Address errors.** A real EE faults on misaligned loads where PCSX2 reads wrong data. The
   UBSan sweep (`tools/port/sanitize-sweep.sh`) is clean on towns, waypoint, Black Marsh fights
-  and the pad paths; anything else may crash. An exception screen's EPC goes through
-  `tools/port/symbolize.sh`.
+  and the pad paths; anything else may crash. A crash shows "HellStation stopped" with EPC,
+  BadVAddr, RA and SP, and the log (with `HS-FRAME` lines) is in `hs.log` or on the card.
+- **The crash report itself**: a file named `crash-test` beside the ELF (ps2link boots) holding
+  `load` (a misaligned load) or `fetch` (a misaligned jump) crashes on purpose at boot. PCSX2
+  can't raise either; the console should show the report for both.
 - Null reads (PCSX2 logs them as "TLB Miss" and carries on; hardware faults).
 - Sound on SPU2 (never listened to on any PS2, emulated or real).
 - Speed: towns 22-25 FPS and fights in PCSX2 are an instruction-count model, not hardware.
