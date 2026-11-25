@@ -1,12 +1,17 @@
 // PS2 backend: process entry and logging.
 //
-// Logs go to host:hs.log (next to the ELF; OpenPS2BIOS doesn't route EE console
-// output to PCSX2's log), the EE serial port and stdout.
-// Game data is read through the host: device (PCSX2's host file system, or
-// ps2client over Ethernet on hardware) from a data/ folder beside the ELF; booted
-// from a disc (tools/port/make-iso.py), from the disc, with saves and settings
-// on the memory card in slot 1.
+// Every log line goes into a RAM ring first (readable from an emulator with
+// tools/port/pine-log.py, and dumped after a crash). Where else it goes is
+// decided once, in main(): booted over host: (PCSX2's host file system, or
+// ps2client over Ethernet on hardware), to host:hs.log beside the ELF and to
+// stdout; booted from a disc (tools/port/make-iso.py, or OPL) with no host, to
+// mc0:/HELLSTAT/hs.log in batches. The EE serial
+// port gets every line too, unless it stalls (see sio_put).
+// Game data is read through host: from a data/ folder beside the ELF; booted
+// from a disc, from the disc, with saves and settings on the memory card in
+// slot 1.
 #include "Redivivus/port/platform.h"
+#include "Redivivus/port/backend/ps2/crash.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -15,8 +20,8 @@
 #include <libmc.h>
 #include <loadfile.h>
 #include <sifrpc.h>
-#include <sio.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 // Every log line also lands in this ring, so a crash before main() (file I/O
@@ -32,6 +37,95 @@ void ring_append(const char* s, size_t n) {
     for (size_t i = 0; i < n; i++) hs_log_ring[(hs_log_ring_pos + i) % sizeof hs_log_ring] = s[i];
     hs_log_ring_pos += (unsigned)n;
 }
+
+// Where lines go besides the ring. Pending until main() picks: file I/O isn't
+// up during static construction, and the lines from then wait in the ring.
+enum Sink { kPending, kHost, kCard, kRingOnly };
+Sink g_sink = kPending;
+int g_fd = -1;
+unsigned g_flushed;     // ring position written to g_fd so far
+unsigned g_cardBytes;   // bytes written to the card's log
+constexpr unsigned kCardBatch = 8 << 10;    // a card write per 8 KiB of log, not per line
+constexpr unsigned kCardLimit = 512 << 10;  // then stop: the card also holds the saves
+const char kCardLog[] = "mc0:/HELLSTAT/hs.log";
+
+// A line straight into the ring (for the log's own trouble: hs_log would recurse).
+void note(const char* fmt, ...) {
+    char buf[160];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = std::vsnprintf(buf, sizeof buf - 1, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (n > (int)sizeof buf - 2) n = sizeof buf - 2;
+    buf[n] = '\n';
+    ring_append(buf, n + 1);
+}
+
+void write_ring_to_fd() {
+    unsigned end = hs_log_ring_pos;
+    unsigned start = end - g_flushed > sizeof hs_log_ring ? end - sizeof hs_log_ring : g_flushed;
+    // One device round trip per contiguous run of the ring, not one per byte.
+    while (start < end) {
+        unsigned off = start % sizeof hs_log_ring, run = end - start;
+        if (run > sizeof hs_log_ring - off) run = sizeof hs_log_ring - off;
+        if (g_sink == kCard && g_cardBytes + run > kCardLimit) {
+            static const char full[] = "(log: the card's log is full; the rest is in the RAM ring only)\n";
+            (void)!write(g_fd, full, sizeof full - 1);
+            close(g_fd);
+            g_fd = -1;
+            g_sink = kRingOnly;
+            return;
+        }
+        int w = write(g_fd, &hs_log_ring[off], run);
+        if (w != (int)run) note("log: writing %u bytes to the log file returned %d", run, w);
+        g_cardBytes += run;
+        start += run;
+    }
+    g_flushed = end;
+    if (g_sink == kCard) {
+        // A card file's size lives in its directory entry; closing after every
+        // batch means a crash or a pulled plug can't leave it at a stale size.
+        close(g_fd);
+        g_fd = open(kCardLog, O_WRONLY);
+        int at = g_fd >= 0 ? (int)lseek(g_fd, 0, SEEK_END) : -1;
+        if (g_fd < 0 || at < 0) {
+            note("log: reopening the card's log failed (%d, %d); the rest is in the RAM ring only", g_fd, at);
+            g_sink = kRingOnly;
+        }
+    }
+}
+
+// The EE's serial port, with a time limit. ps2sdk's sio_putc spins until the
+// transmit FIFO has room, forever: on hardware the UART shifts every byte out
+// at its baud rate whether or not anything is attached (about 9 ms for a line
+// at 115200, which PCSX2 doesn't charge), and a UART nobody set up may never
+// drain. A byte that waits over 2 ms turns the serial copy off for good.
+constexpr uintptr_t kSioIsr = 0x1000F130, kSioTxFifo = 0x1000F180;
+bool g_sioOff;
+inline unsigned cycles() {
+    unsigned c;
+    asm volatile("mfc0 %0, $9" : "=r"(c));
+    return c;
+}
+void sio_put(const char* s) {
+    for (; *s && !g_sioOff; s++) {
+        for (int pass = 0; pass < 1 + (*s == '\n'); pass++) {
+            char c = pass == 0 && *s == '\n' ? '\r' : *s;
+            unsigned t0 = cycles();
+            while ((*(volatile unsigned*)kSioIsr & 0xF000) == 0x8000) {
+                if (cycles() - t0 > 600000) {  // 2 ms at 294.912 MHz
+                    g_sioOff = true;
+                    static const char off[] = "(log: the serial port stalled; no more serial output)\n";
+                    ring_append(off, sizeof off - 1);
+                    return;
+                }
+            }
+            *(volatile unsigned char*)kSioTxFifo = (unsigned char)c;
+        }
+    }
+}
+
 void emit(const char* prefix, const char* fmt, va_list ap) {
     char buf[512];
     int n = std::snprintf(buf, sizeof buf, "%s", prefix);
@@ -40,25 +134,52 @@ void emit(const char* prefix, const char* fmt, va_list ap) {
     buf[len] = '\n';
     buf[len + 1] = 0;
     ring_append(buf, len + 1);
-    // File I/O only works once main() is running; until then the ring holds it.
-    static int fd = -1;
-    static unsigned flushed = 0;
-    if (fd < 0) fd = open("host:hs.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd >= 0) {
-        unsigned end = hs_log_ring_pos, start = end - flushed > sizeof hs_log_ring ? end - sizeof hs_log_ring : flushed;
-        // One host round trip per contiguous run of the ring, not one per byte.
-        while (start < end) {
-            unsigned off = start % sizeof hs_log_ring, run = end - start;
-            if (run > sizeof hs_log_ring - off) run = sizeof hs_log_ring - off;
-            (void)!write(fd, &hs_log_ring[off], run);
-            start += run;
-        }
-        flushed = end;
-    }
-    sio_puts(buf);
-    std::fputs(buf, stdout);
+    if (g_sink == kHost) write_ring_to_fd();
+    else if (g_sink == kCard && hs_log_ring_pos - g_flushed >= kCardBatch) write_ring_to_fd();
+    sio_put(buf);
+    if (g_sink == kHost) std::fputs(buf, stdout);  // ps2client shows it on hardware
 }
 }  // namespace
+
+extern "C" int hs_ps2_card_delete(const char* path);  // card.cpp
+
+// Called once from main(), when file I/O works. A disc boot tries host: once
+// too: PCSX2 roots it at the image's folder, and on a console without a host
+// the open fails at once. A file named log-to-card there sends a disc boot's
+// log to the card anyway (to test that path in PCSX2).
+static void start_log(bool fromDisc) {
+    bool toCard = false;
+    if (fromDisc) {
+        int probe = open("host:log-to-card", O_RDONLY);
+        if (probe >= 0) { close(probe); toCard = true; }
+    }
+    if (!toCard) {
+        g_fd = open("host:hs.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (g_fd >= 0) g_sink = kHost;
+        else toCard = fromDisc;
+    }
+    if (toCard) {
+        // The card refuses O_TRUNC: last boot's log is deleted (through libmc,
+        // card.cpp: unlink() would leave a folder), then created anew. A folder
+        // left by an older build goes the same way.
+        mkdir("mc0:/HELLSTAT", 0777);
+        hs_ps2_card_delete(kCardLog);
+        g_fd = open(kCardLog, O_WRONLY | O_CREAT, 0644);
+        if (g_fd < 0) note("log: creating %s failed (%d)", kCardLog, g_fd);
+        if (g_fd >= 0) g_sink = kCard;
+    }
+    if (g_sink == kPending) g_sink = kRingOnly;
+    if (g_sink != kRingOnly) write_ring_to_fd();
+    hs_log("log: %s", g_sink == kHost ? "host:hs.log" : g_sink == kCard ? kCardLog : "RAM ring only (couldn't open a log file)");
+}
+
+// Writes what the ring holds beyond the log file (the card's batch, after a
+// crash or a fatal error). File I/O must still work.
+void hs_log_flush() {
+    if (g_fd < 0) return;
+    write_ring_to_fd();
+}
+bool hs_log_on_card() { return g_sink == kCard; }
 
 extern "C" {
 
@@ -74,10 +195,10 @@ void hs_fatal(const char* fmt, ...) {
     va_start(ap, fmt);
     emit("HellStation FATAL: ", fmt, ap);
     va_end(ap);
-    for (;;) SleepThread();
+    hs_crash_halt("fatal error");
 }
 
-void hs_backtrace(const char* why) { hs_log("HellStation backtrace (%s): not available on the EE", why ? why : ""); }
+// hs_backtrace is in crash.cpp.
 
 bool g_fromDisc;  // set by main() from where the ELF was loaded
 const char* hs_data_dir(void) { return g_fromDisc ? "cdrom0:" : "host:data"; }
@@ -129,6 +250,8 @@ int main(int argc, char** argv) {
         hs_log("HellStation (ps2): booted from the disc; memory card modules %d %d %d", sio, mc, mcs);
         prepare_memory_card();
     }
+    start_log(g_fromDisc);
+    hs_crash_install();
     hs_install_terminate_handler();
     hs_lwlr_probe();
     hs_memcpy_selftest();

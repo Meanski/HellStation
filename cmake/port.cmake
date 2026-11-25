@@ -233,7 +233,9 @@ function(hs_port_link target)
     if(HS_PORT_BACKEND STREQUAL "ps2")
         target_include_directories(hs_backend PRIVATE "$ENV{PS2DEV}/gsKit/include")
         target_link_directories(${target} PRIVATE "$ENV{PS2DEV}/gsKit/lib")
-        target_link_libraries(hs_backend PUBLIC gskit dmakit pad patches mc pthread)
+        # eedebug + libdebug: the crash report (backend/ps2/crash.cpp), about 39 KiB in all
+        # (-ldebug: a bare "debug" is CMake's debug-configuration keyword).
+        target_link_libraries(hs_backend PUBLIC gskit dmakit pad patches mc eedebug -ldebug pthread)
         # The SPU2 side of audio (backend/ps2/iop/): an IOP module built with
         # ps2sdk's IRX rules and embedded in the ELF, loaded from memory.
         set(HS_IRX_DIR "${HS_PORT_DIR}/backend/ps2/iop")
