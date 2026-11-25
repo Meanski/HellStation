@@ -247,6 +247,15 @@ void raw_free(Hdr* h) {
     else if (in_region(h->size)) hs_vm_release(h, sizeof(Hdr) + h->size);
     else free(h);
 }
+// The free watch (hs_fog_watch_frees): while it is armed, the exact-size
+// blocks freed and allocated, in order, so a caller can ask whether a pointer
+// it holds is in a block freed since (and not handed out again).
+int g_watching;
+unsigned g_watchCount;
+struct Watched { uintptr_t at, end; bool freed; } g_watched[256];
+void watch_note(Hdr* h, bool freed) {
+    g_watched[g_watchCount++ % 256] = {(uintptr_t)(h + 1), (uintptr_t)(h + 1) + h->size, freed};
+}
 void counted(Hdr* h, size_t n, uint8_t site) {
     h->size = (uint32_t)n;
     h->site = site;
@@ -255,6 +264,7 @@ void counted(Hdr* h, size_t n, uint8_t site) {
     g_count++;
     if ((uintptr_t)(h + 1) & 15) g_under16++;
     if (g_live > g_peak) g_peak = g_live;
+    if (g_watching) watch_note(h, false);
 }
 
 // Takes a request when it's ours to serve; null means "Fog's".
@@ -273,6 +283,7 @@ void* take(D2PoolManagerStrc* m, size_t n, const char* file, int32_t line) {
     return h + 1;
 }
 void give_back(Hdr* h) {
+    if (g_watching) watch_note(h, true);
     g_live -= h->size;
     g_count--;
     site_sub(h, h->size);
@@ -296,6 +307,23 @@ size_t pool_slot_size(D2PoolManagerStrc* m, void* p) {
 }
 D2PoolManagerStrc* server_manager(D2PoolManagerStrc* m) { return Fog::Memory::gpServerMemHeap ? m : nullptr; }
 }  // namespace
+
+// Arm the free watch (forgetting what it saw), or disarm it.
+extern "C" void hs_fog_watch_frees(int on) {
+    g_watching = on;
+    if (on) g_watchCount = 0;
+}
+// Since the watch was armed: is p in a block freed and not allocated again
+// (the newest of the last 256 events covering it is a free)? 1 yes, 0 no, -1
+// not covered but more than 256 events went by, so an older one was forgotten.
+extern "C" int hs_fog_freed_while_watched(const void* p) {
+    unsigned n = g_watchCount < 256 ? g_watchCount : 256;
+    for (unsigned k = 1; k <= n; k++) {
+        const Watched& w = g_watched[(g_watchCount - k) % 256];
+        if ((uintptr_t)p >= w.at && (uintptr_t)p < w.end) return w.freed ? 1 : 0;
+    }
+    return g_watchCount > 256 ? -1 : 0;
+}
 
 // The owners, now: the first heap failure prints them (backend/ps2/memory.cpp).
 extern "C" void hs_mem_report_owners(void) {
