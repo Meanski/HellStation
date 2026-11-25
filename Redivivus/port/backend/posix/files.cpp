@@ -139,6 +139,15 @@ int64_t disc_read(DiscFile& f, int fd, void* buf, uint32_t n) {
 // The memory card's getstat answers for paths that don't exist: whether a file
 // or a folder is there comes from opening it.
 bool on_card(const std::string& path) { return path.compare(0, 4, "mc0:") == 0; }
+#if defined(_EE)
+// unlink() through ps2sdk's FILEIO client makes a folder on the card: unlink()
+// of a file leaves an empty folder of that name, unlink() of a missing path
+// makes one, and both report success (PORTING_LOG, 2026-11-25). Card deletes
+// go to MCSERV through libmc instead (backend/ps2/card.cpp).
+extern "C" int hs_ps2_card_delete(const char* path);
+#else
+static int hs_ps2_card_delete(const char* path) { return unlink(path); }
+#endif
 int card_stat(const std::string& path, int* isDir, int64_t* size) {
     int fd = open(path.c_str(), O_RDONLY);
     if (fd >= 0) {
@@ -265,8 +274,12 @@ int hs_file_open(const char* path, int access, int disposition) {
     }
     // The memory card (mc0:) refuses O_TRUNC, even with O_CREAT on a new file:
     // replace the file instead.
-    if (fd < 0 && (flags & O_TRUNC) && p.compare(0, 3, "mc0") == 0) {
-        unlink(p.c_str());
+    // This also clears the empty folder unlink() used to leave where the file
+    // belongs (see on_card): card_stat takes it for a file, and the card won't
+    // delete a folder that holds anything. The automap's .ma0 was one.
+    if (fd < 0 && (flags & O_TRUNC) && on_card(p)) {
+        int dir = 0;
+        if (card_stat(p, &dir, nullptr) == 0 && !dir) hs_ps2_card_delete(p.c_str());
         fd = open(p.c_str(), (flags & ~O_TRUNC) | O_CREAT | O_CLOEXEC, 0644);
     }
 #endif
@@ -376,16 +389,17 @@ int hs_file_stat(const char* path, int* isDir, int64_t* size, int64_t* mtime) {
     return 0;
 }
 
-// A missing file is reported without calling unlink: on the PS2 under PCSX2's host device,
-// unlinking a path that doesn't exist left a directory of that name, which then blocked the
-// file (the automap's "<char>.ma0".."ma3", deleted before they're first written).
+// A missing file is reported without calling unlink: on the PS2, FILEIO's remove makes a
+// directory of that name (see on_card), which then blocked the file (the automap's
+// "<char>.ma0".."ma3", deleted before they're first written). On the card, deleting goes
+// through libmc; through host: there's nothing else to call, so check first.
 int hs_file_delete(const char* path) {
     std::string p = resolve(path);
     if (on_card(p)) {
         int dir = 0;
         if (card_stat(p, &dir, nullptr) < 0) return fail();
         if (dir) { t_err = HS_ERR_ACCESS; return -1; }
-        return unlink(p.c_str()) == 0 ? 0 : fail();
+        return hs_ps2_card_delete(p.c_str()) == 0 ? 0 : fail();
     }
     struct stat st;
     if (stat(p.c_str(), &st) != 0) return fail();
