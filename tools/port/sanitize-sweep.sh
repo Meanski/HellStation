@@ -5,6 +5,8 @@
 #   tools/port/sanitize-sweep.sh [hunts]       (default 10)
 #   PAD=1 tools/port/sanitize-sweep.sh [hunts] plays by pad steps (tools/port/paddrive.py):
 #                                              the controller's world, NPC, waypoint and panel paths
+#   ACTS=1 tools/port/sanitize-sweep.sh [hunts] every act: its town, then a field area by waypoint
+#                                              with [hunts] rounds of fighting (drive.py acts)
 # Needs build-linux-asan, configured with -DREDIVIVUS_PORT_SANITIZE=ON (AGENTS.md)
 # and -g1 (line tables; the full debug link runs out of Docker's memory), and a
 # save in build-linux-asan/run/Diablo II/Save/ with a Sorceress as drive.py
@@ -15,7 +17,11 @@ ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 cd "$ROOT"
 B=build-linux-asan; N=${1:-10}
 export HS_FPS=${HS_FPS:-10}  # paddrive.py waits by frames; the UBSan build runs slower than 25
-HS_PHYS_MB=32 tools/port/run-linux.sh --build $B --seconds 3600 --script tools/port/scripts/load-save-normal.txt \
+# Cleared here, not only by run-linux.sh in the background: the wait below
+# would otherwise find the last run's "step 4" and start driving at the menu.
+: > $B/run/hs.log
+docker rm -f hs-sweep >/dev/null 2>&1 || true
+HS_CONTAINER=hs-sweep HS_PHYS_MB=32 tools/port/run-linux.sh --build $B --seconds 3600 --script tools/port/scripts/load-save-normal.txt \
   > $B/run-linux.out 2>&1 &
 game=$!
 # The script's last step (index 4) closes the character panel in town.
@@ -33,14 +39,16 @@ if [ "${PAD:-}" = 1 ]; then
     "+190 pad l1" "+192 pad l1+l2" "+194 pad none" "+240 pad right" "+242 pad none" "+260 pad start" "+262 pad none"
   sleep 40
   echo "pad rounds on a monster: $(grep -c '^held cross' $B/hunt.out || true); panel focus moves: $(grep -c 'pad: panel focus' $B/run/hs.log || true); sanitizer reports: $(grep -c 'runtime error' $B/run/hs.log || true)"
+elif [ "${ACTS:-}" = 1 ]; then
+  HSB=$B python3 tools/port/drive.py acts "$N" > $B/acts.out 2>&1 || true
+  echo "acts: $(grep -c 'arrived' $B/acts.out || true) arrivals, $(grep -c '^attacked' $B/acts.out || true) attacks; sanitizer reports: $(grep -c 'runtime error' $B/run/hs.log || true)"
+  grep -v '^  ' $B/acts.out | tail -3
 else
   HSB=$B python3 tools/port/drive.py wp > $B/wp.out 2>&1
   HSB=$B python3 tools/port/drive.py hunt "$N" > $B/hunt.out 2>&1
   echo "attacks: $(grep -c '^attacked' $B/hunt.out || true); sanitizer reports: $(grep -c 'runtime error' $B/run/hs.log || true)"
 fi
 grep 'runtime error' $B/run/hs.log || true
-# The game runs in a container started by run-linux.sh: stop that one only (its
-# command names this build's live input), not other users of the image.
-docker ps --no-trunc --format '{{.ID}} {{.Command}}' | grep "/src/$B/run/live.txt" | awk '{print $1}' |
-  xargs -r docker stop >/dev/null || true
+# The game runs in the container named above: stop that one only.
+docker stop hs-sweep >/dev/null 2>&1 || true
 wait $game 2>/dev/null || true

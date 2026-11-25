@@ -14,4 +14,6 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
 fi
 mounts=(-v "$ROOT:/src" -v hellstation-ccache-i386:/ccache)
 [ -d "$D2DATA" ] && mounts+=(-v "$D2DATA:/d2data:ro")
+# HS_CONTAINER names the container, so a script can stop exactly this one.
+[ -n "${HS_CONTAINER:-}" ] && mounts+=(--name "$HS_CONTAINER")
 exec docker run --rm "${mounts[@]}" -e D2DATA=/d2data -e HS_FRAME_DUMP_EVERY -e HS_TRACE -e HS_TRACE_WAITS -e HS_PHYS_MB "$IMAGE" "$@"
