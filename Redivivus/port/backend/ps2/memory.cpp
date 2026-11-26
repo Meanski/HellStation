@@ -353,7 +353,13 @@ void take(Block* b) {
 // after an act change emptied the caches, Act 4's town (Tyrael's sprites, two
 // files of 789 and 825 KiB) found 3.9 MB free but no piece over 637 KiB
 // (PORTING_LOG, 2026-11-26).
-constexpr size_t kBig = 256u << 10;
+constexpr size_t kBig = 256u << 10;  // what the act-change hold and its remainder are for
+// Blocks of this size and up come from the highest free block that fits, carved
+// from its top end; smaller ones from the bottom: the free space stays in the
+// middle in one piece. At 256 KiB (kBig) the middle was chopped up by the
+// 4-256 KiB blocks (file buffers, decoded sprites, UI images): 2.5 MB free in
+// pieces of 88 KiB at Act 4's town (PORTING_LOG, 2026-11-27).
+constexpr size_t kTop = 256u << 10;  // 4 KiB was tried: the largest piece at Act 4 went from 88 to 139 KiB, no more
 Block* find_highest(size_t s) {
     unsigned fl0, sl0;
     mapping(s, fl0, sl0);
@@ -439,7 +445,17 @@ void* hold_take(size_t n) {
         out = b->payload();
         left = total - bs;
     }
-    if (++s_taken <= 12) hs_log("heap: %u KiB served from the held block (%u KiB left held)", (unsigned)(n >> 10), (unsigned)(left >> 10));
+    if (++s_taken <= 12) {
+        size_t big;
+        uint32_t fm;
+        {
+            Locked l;
+            big = largest_free();
+            fm = g_flMap;
+        }
+        hs_log("heap: %u bytes served from the held block (%u KiB left held); free: largest %u KiB, flMap %08x, need class from %u bytes",
+               (unsigned)n, (unsigned)(left >> 10), (unsigned)(big >> 10), (unsigned)fm, (unsigned)bs);
+    }
     return out;
 }
 
@@ -449,7 +465,7 @@ void* heap_alloc(size_t n) {
         Locked l;
         init();
         size_t bs = block_size(n);
-        if (n >= kBig && n <= pool_size()) {
+        if (n >= kTop && n <= pool_size()) {
             if (Block* b = find_highest(bs)) return carve_top(b, bs);
         }
         Block* b = n <= pool_size() ? find(bs) : nullptr;
@@ -656,7 +672,16 @@ extern "C" // Set aside n bytes at the top of the heap for up to ms milliseconds
 // not finding n isn't a failure.
 extern "C" void hs_heap_hold_big(size_t n, uint32_t ms) {
     heap_check("at an act change");
-    if (g_hold) return;
+    if (g_hold) {  // the last act's hold: back to the heap, so this one is the biggest piece there is
+        void* h;
+        {
+            Locked l;
+            h = g_hold;
+            g_hold = nullptr;
+        }
+        heap_free(h);
+        hs_log("heap: the held block given back: a new act change");
+    }
     size_t got;
     {
         Locked l;

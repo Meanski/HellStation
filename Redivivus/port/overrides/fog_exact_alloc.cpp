@@ -451,16 +451,47 @@ void hs_mem_report_fog_exact(void) {
     if (len) hs_log("    files:%s", line);
 }
 
+// Fog's small-object pools (16-256 byte blocks; everything bigger is exact-size
+// here) take their memory in 64 KiB regions, and the last region of each size
+// class is mostly empty: in Act 1's town the global and client pools held 1,344
+// KiB committed for 818 KiB of live slots. Regions of 16 KiB, set before a
+// class has any region (a pool's size and block count are read from the pool
+// each time a region is made, and a region's own address range comes from them
+// later, so a class with a region keeps its size), cut that slack to a quarter.
+// Done once per manager at its first wrapped allocation, and again after
+// FreeMemoryPool resets it.
+bool g_poolsShrunk[kManagers];
+void shrink_pools(D2PoolManagerStrc* m) {
+    if (g_on != 1 || !sys().bInit) return;
+    int idx = manager_index(m);
+    if (idx < 0 || g_poolsShrunk[idx] || !m || !m->nPools) return;
+    g_poolsShrunk[idx] = true;
+    constexpr uint32_t kRegion = 16u << 10;
+    unsigned shrunk = 0;
+    for (int i = 0; i < (int)m->nPools; i++) {
+        D2PoolStrc& p = m->pPools[i];
+        if (p.pBlocks || p.nBlockSize == 0 || p.nBlockSize > 256 || p.nSize <= kRegion) continue;
+        p.nSize = kRegion;
+        p.nBlocks = kRegion / p.nBlockSize;
+        shrunk++;
+    }
+    static unsigned s_logged;
+    if (shrunk && ++s_logged <= 6) hs_log("fog: manager %d: %u small-object pools use 16 KiB regions", idx, shrunk);
+}
+
 namespace Fog::Memory {
 HS_FOG_CC void* Alloc(D2PoolManagerStrc* m, size_t n, char* file, int32_t line) {
+    shrink_pools(m ? m : sys().bInit ? sys().pManagers : nullptr);
     if (void* p = take(m, n, file, line)) return p;
     return hs_orig_Alloc(m, n, file, line);
 }
 HS_FOG_CC void* AllocClientMemory(size_t n, char* file, int32_t line, int32_t z) {
+    shrink_pools(sys().bInit ? sys().pManagers : nullptr);
     if (void* p = take(nullptr, n, file, line)) return p;
     return hs_orig_AllocClient(n, file, line, z);
 }
 HS_FOG_CC void* AllocServerMemory(D2PoolManagerStrc* m, size_t n, char* file, int32_t line, int32_t z) {
+    shrink_pools(server_manager(m));
     if (void* p = take(server_manager(m), n, file, line)) return p;
     return hs_orig_AllocServer(m, n, file, line, z);
 }
@@ -516,6 +547,7 @@ HS_FOG_CC int FreeServerMemory(D2PoolManagerStrc* m, void* p, char* file, int32_
 }
 void FreeMemoryPool(D2PoolManagerStrc* m) {
     int list = g_on == 1 && sys().bInit ? manager_index(m) : -1;
+    if (list >= 0) g_poolsShrunk[list] = false;
     if (list >= 0) {
         Hdr* head = &g_lists[list];
         while (head->next != head) give_back(head->next);

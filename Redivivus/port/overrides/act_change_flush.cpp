@@ -14,7 +14,7 @@
 // library), set the tile cache up again as the game first did, and let the
 // generated function load just the new act's tiles. Then the sprite cache is
 // emptied the way the game empties it at shutdown (cancel unfinished loads,
-// evict least recently used first), and the PS2 heap holds 2 MB at its top for
+// evict least recently used first), and the PS2 heap holds up to 3 MB at its top for
 // the new act's big sprite files. Nothing draws meanwhile:
 // this runs from the packet handler, before the loading screen.
 // A port wrap: see docs/port/overrides.md.
@@ -85,9 +85,9 @@ HS_FC void CLIENT_AllocAct(uint8_t nActNo, int32_t nMapSeed, int32_t nAutomap, u
         while (evicted < 0x1400 && hs_SPRITECACHE_EvictEntry((D2GfxMemoryStrc*)hs_D2CMP_GfxMemory, nullptr, 1)) evicted++;
         hs_log("act change: the old act and its tiles freed, heap in use %u -> %u KiB; %u sprites evicted -> %u KiB",
                (unsigned)(before >> 10), (unsigned)(afterTiles >> 10), evicted, (unsigned)(in_use() >> 10));
-        // The heap is least broken up now: keep 2 MB of it whole for the new
+        // The heap is least broken up now: keep up to 3 MB of it whole for the new
         // act's big sprite files (Act 4's Tyrael: 789 and 825 KiB, 1.6 MB together).
-        if (hs_heap_hold_big) hs_heap_hold_big(2u << 20, 15000);
+        if (hs_heap_hold_big) hs_heap_hold_big(3u << 20, 15000);
     }
     hs_orig_CLIENT_AllocAct(nActNo, nMapSeed, nAutomap, eLevel);
 }

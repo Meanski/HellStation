@@ -1616,3 +1616,42 @@ sprite) plus 163 KiB, decoded sprites ~1.7 MB, the act's palette twice as a 433 
   containers hold 5.6 GB and swap is full. Needs about 4 GB free: raise Docker Desktop's
   memory or stop containers (not done without asking). The alignment sweep of the last
   days' changes (act-change flush, the sprite guard, `files.cpp`) waits on it.
+
+## 2026-11-27 (night): Act 4's town loads; it runs out a moment later
+
+**In short: town-to-town by waypoint now loads Act 4's town (Acts 1-3 every time); the heap runs
+out in the town itself soon after (a 138 KiB request, 1.5 MB free, the largest piece 135 KiB).
+What got it this far: no 433 KiB palette temporary, a fresh 2-3 MB hold at every act change, and
+16 KiB pool regions. The town is at the retail heap's limit; what is left costs speed or looks.**
+
+- **The act palette is read in file order into its tables** (`overrides/palette_load_pieces.cpp`,
+  an override of `D2WINPAL_LoadPaletteFiles`): the 432 KiB `.pl2` was loaded whole into a
+  temporary twice at every act change (the loading screen's, then the act's). The first try,
+  with seeks, halted at boot (Storm can't seek in a compressed file); the second, in order,
+  halted on a short read: the generated copy of the last slice runs 3,328 bytes from 3 bytes
+  into an entry, a few bytes past the end of the file, into the 800 bytes of slack the
+  game's loader adds. The last read is cut to the file's size and the rest of that table left
+  zero (the slack was uninitialised). Boot to town: same colours, no warnings. The slices'
+  offsets are checked to lie back to back (a log line if not).
+- **Pool regions of 16 KiB** (`fog_exact_alloc.cpp`, `shrink_pools`): Fog's small-object pools
+  (16-256 byte blocks) took 64 KiB regions, the last of each class mostly empty. Set before a
+  class has a region: global and client pools committed 1,344 -> about 1,170 KiB for the same
+  live slots (about 200 KiB), in-use at the failure about 300 KiB lower.
+- **A fresh hold at every act change**: the first hold lived through Acts 2 and 3, eaten by
+  ordinary requests, and was ~1.2 MB by Act 4. Each act change now gives the old one back
+  and takes the biggest free block, up to 3 MB (2.0-2.4 MB in practice). Requests that fit
+  nowhere else are served from it; it is given back for a request of 700 KiB or more.
+- **The heap checks its own bookkeeping at every act change** (`heap_check`): every block's
+  size and flags, no touching free blocks, the free lists against the walk: ok at all
+  three changes of every run since.
+- **Tried, and dropped**: placing every block of 4 KiB and up from the top (the largest
+  piece at the Act 4 failure 88 -> 139 KiB, not enough, and more list scanning per allocation);
+  the heap map at that failure shows why: one gap of 64 KiB or more, the other 2.4 MB of free
+  memory in holes under 64 KiB among 3,541 blocks, a live set with many blocks of about
+  100 KiB. Fragmentation of that kind needs the lifetimes separated (permanent against
+  transient), not another placement rule.
+- **Left, with their price** (owner's call): Tyrael's layers (789 and 825 KiB, already one
+  direction each; halving frames changes his animation); the sound sample cache 448 -> 320 KiB
+  and the lock scratch 256 -> 128 KiB (~250 KiB, more sound re-decoding in fights); the tile
+  cache 2 -> 1.5 MB (15 FPS in busy towns, NEXT.md); no waypoint travel through Act 4's
+  town on the retail heap.

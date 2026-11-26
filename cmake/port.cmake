@@ -80,6 +80,8 @@ set(HS_PORT_OVERRIDES
     "D2Lang|_ZN6D2Lang7Unicode6UNISYS24UNICODE_FormatWideStringEiPtS2_z"
     "D2CMP|_ZN5D2CMP7Pallete22PALETTE_GetItemPaletteEii"
     "D2CMP|_ZN5D2CMP3SRC7GfxHash26GFXHASH_CalcDirectionIndexEP13D2GfxDataStrcPjP23D2CelFileCacheEntryStrc"
+    # The palette loader reads its .pl2 in order into its tables (overrides/palette_load_pieces.cpp).
+    "D2Win|_ZN5D2Win3Src12D2WinPalette25D2WINPAL_LoadPaletteFilesEPcS2_|_ZL21gnPaletteIndexCounter=hs_D2Win_gnPaletteIndexCounter,_ZL21gPaletteTransposeBase=hs_D2Win_gPaletteTransposeBase,_ZL18gPaletteMenuInGame=hs_D2Win_gPaletteMenuInGame,_ZL19gPaletteAct1Outdoor=hs_D2Win_gPaletteAct1Outdoor,_ZL12gPaletteAct2=hs_D2Win_gPaletteAct2,_ZL13gPaletteUnits=hs_D2Win_gPaletteUnits,_ZL22gPaletteDataMenuInGame=hs_D2Win_gPaletteDataMenuInGame,_ZL27MostLikelyCurrentPalletePtr=hs_D2Win_MostLikelyCurrentPalletePtr,_ZL16gPaletteDataBase=hs_D2Win_gPaletteDataBase,_ZL12gPaletteAct5=hs_D2Win_gPaletteAct5"
     # The sprite cache's control block, for emptying it at an act change (overrides/act_change_flush.cpp).
     "D2CMP|-|_ZL24D2GfxMemoryStrc_0089db60=hs_D2CMP_GfxMemory"
     "Storm|-|_ZN5Storm6Source4SMemL29SMemCalculateAllocationLayoutEjPiS2_S2_S2_=hs_Storm_SMemCalculateAllocationLayout,_ZL11DebugMemory=hs_Storm_DebugMemory,_ZL13ProtectMemory=hs_Storm_ProtectMemory"
