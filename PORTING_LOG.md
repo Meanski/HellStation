@@ -1506,3 +1506,44 @@ route gets one act further, into Lut Gholein, and runs out there with the heap s
   ~1.5 MB (`ARCHIVE.CPP:83`), data and string tables. The server's game pool can't be told
   apart by Fog manager: it passes no pool (`pGame->pMemoryPool = 0`), so it lands in the
   global one.
+
+## 2026-11-26: clearing out at act changes: Acts 1-3 by waypoint, Act 4 short by 50 KiB
+
+**In short: the town-to-town route (waypoint Act 1 -> 2 -> 3 -> 4 -> 5, no fighting) used to run
+out of heap changing from Act 2 to Act 3. With the old act's tiles and sprites cleared at each
+act change it reaches Act 3 every time (7 of 7 runs; one run hung inside Act 3's load, once in
+about 8), and Act 4's town now fails by about 50 KiB: Tyrael's two sprite files (789 + 825 KiB)
+need 1,614 KiB in one piece and the best free block is 1,566.**
+
+- **The clear-out** (`overrides/act_change_flush.cpp`, a wrap on `CLIENT_AllocAct`; small-RAM
+  only). When an act is already loaded: free it, then what the game's own shutdown does with
+  tiles (`SPRITECACHE_Init(1)`: the tile cache, then every act's tile libraries; the cache
+  set up again as first asked, `sprite_cache_cap.cpp` keeps those arguments), then the sprite
+  cache the way `SPRITECACHE_ReleaseMemory` does (cancel unfinished loads, evict least
+  recently used until empty or an entry is busy). Nothing draws meanwhile. Logged:
+  `act change: ... heap in use 22,500 -> 21,000 KiB; 90-140 sprites evicted -> 18,800 KiB`:
+  3.5-3.8 MB back per change. Evicting sprites from the game's own cleanup path, not from
+  inside an allocation, did not freeze it (NEXT.md's warning is about the latter).
+- **Heap placement** (`backend/ps2/memory.cpp`): `malloc` of 256 KiB or more takes the highest
+  free block that fits and is carved from its top end; a smaller request that would split a free
+  block of 64 KiB or more splits the lowest such block. Small blocks fill from the bottom and
+  no longer pin big gaps. The first-failure log prints a map of the heap (free runs of 64 KiB
+  and up, with what is used between them).
+- **A held block** (`hs_heap_hold_big`): right after the clear-out, when free memory is least
+  broken up, the heap sets the largest free block aside (up to 2 MB, 15 s), gives it back for
+  any request of 512 KiB or more or for any request that would otherwise fail. Measured: 1,666,
+  1,645, 1,666 KiB held at the Act 1->2 and 2->3 changes, 1,566 at 3->4. Without the hold, the
+  Act 4 failure had a 637-776 KiB largest block; with it the first Tyrael file (789 KiB) lands
+  in the held block and the second (825 KiB) finds 776 KiB.
+- **Why Act 4, the smallest act:** its town's NPC Tyrael is two raw DC6 files read whole
+  (`TYRAlitNUhth.dc6` 789 KiB, `TYLAlitNUhth.dc6` 825 KiB, `SpriteCache.cpp:0x379`), kept as the
+  sprite, 1.6 MB for one man, and no earlier town asks for a block over 500 KiB.
+  A null async handle halts the game (`SPRITECACHE_LoadCelFileAndCache`, line 0x37d), so a
+  file that doesn't fit can't be skipped.
+- **Tried and dropped:** a 2.5 MB sprite arena (previous entry); reading the loading palette
+  (`pal.pl2`, 432 KiB, kept whole while its slices are copied out) in pieces: Storm halts on a
+  seek in the compressed archive file; sending `memalign` (Fog's pool blocks, the sound arena,
+  38 regions, about 4 MB) through the same placement made it worse: holds of 1.1-1.5 MB and a
+  400 KiB largest block at Act 4.
+- **Next:** about 50 KiB more contiguous space at Act 4, or a smaller Tyrael: `D2WINPAL` temp
+  buffer, the sound arena (512 KiB, 235 used), the sprite cache cap, or his frames.

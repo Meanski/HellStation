@@ -29,8 +29,9 @@ Open, in order:
    sprite-cache guard fire where the use-after-free crashed and to reach acts 3-5, the stash,
    trading, other classes; **memory across acts**: the all-acts route on the PS2 now gets
    to Lut Gholein and runs out there with the heap full (PORTING_LOG, "the act-change loading
-   screen"; acts kept by the server cost only 90-160 KiB each, so the room is in the caches,
-   UI art and tables); optionally
+   screen", "clearing out at act changes"): town-to-town now reaches Act 3 every time and
+   fails in Act 4's town, Tyrael's two sprite files (789 + 825 KiB) short by about 50 KiB of
+   contiguous heap; options in that entry); optionally
    a `mass:` (USB) data path.
 2. **On the console**: the first-boot checklist in hardware.md (CPU check, address errors,
    sound, speed, memory), then the controller by hand.
