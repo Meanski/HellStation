@@ -1592,3 +1592,27 @@ about a tenth of it; the rest I could not attribute on the emulator.**
   Act 3's load, once at frame 2,125 in Act 2's town with the waypoint list open) did not repeat on
   the profiler build, whose watchdog would have reported where the game was spinning. Cause not
   found; rare (2 in about 20 runs).
+
+## 2026-11-27 (later): Act 4's town is half a megabyte short; what was tried
+
+**In short: Act 4's town (waypoint from Act 3) needs roughly 0.5 MB more than the retail heap has,
+whichever way the heap is arranged; each fix moves the failure to another request.** Acts 1-3
+are reliable. What the town loads: Tyrael's two sprite files (789 and 825 KiB, kept raw as the
+sprite) plus 163 KiB, decoded sprites ~1.7 MB, the act's palette twice as a 433 KiB temporary
+(loading screen, then the act), the rest of the act. At the failure 22.7 of 24.9 MB is in use.
+
+- **Tried: a block of its own for the palette temporaries** (448 KiB, reserved at the first
+  load): the palette stopped failing, and Tyrael's second file failed instead (3.85 MB free,
+  largest piece 619 KiB). The reservation costs what it saves. Removed.
+- **Kept: free idle panel art at every act change** (`hs_panel_art_flush`): the waypoint list's
+  138 KiB was resident through the load.
+- **Not tried, with their price**: Tyrael's frames halved (certain for him, changes how he
+  animates); the sound sample cache 448 -> 320 KiB and the lock scratch 256 -> 128 KiB (about
+  250 KiB, more sound re-decoding in fights); the tile cache 2 -> 1.5 MB (the NEXT.md walk to 15
+  FPS); lowering Fog's pool slack (~400 KiB committed unused in the global pool). All trade speed
+  or looks for memory: the owner's call.
+- **Linux sanitizer build**: all 553 objects compile (build-linux-asan0, `-g0`, stripping link,
+  ~3 min with ccache) but `ld` is killed (signal 9): Docker has 7.8 GB, 20 of the owner's
+  containers hold 5.6 GB and swap is full. Needs about 4 GB free: raise Docker Desktop's
+  memory or stop containers (not done without asking). The alignment sweep of the last
+  days' changes (act-change flush, the sprite guard, `files.cpp`) waits on it.

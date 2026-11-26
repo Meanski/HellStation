@@ -193,6 +193,11 @@ void release_idle() {
 }
 }  // namespace
 
+// For an act change (overrides/act_change_flush.cpp): give back every image no open
+// panel needs now, without waiting out the idle frames. The waypoint list's
+// 138 KiB was still resident while the new act loaded.
+extern "C" void hs_panel_art_flush(void) { release_idle(); }
+
 namespace D2Client::UI::Draw {
 HS_SC void InitializeUI() {
     hs_orig_InitializeUI();

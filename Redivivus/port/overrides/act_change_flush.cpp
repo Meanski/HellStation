@@ -48,6 +48,7 @@ extern uint8_t hs_D2CMP_GfxMemory[0x50];
 extern "C" HS_SC void hs_SPRITECACHE_CancelPendingLoads() __asm__("_ZN5D2CMP3SRC11SpriteCache30SPRITECACHE_CancelPendingLoadsEv");
 extern "C" HS_FC D2SpriteCacheEntryStrc* hs_SPRITECACHE_EvictEntry(D2GfxMemoryStrc*, D2SpriteCacheEntryStrc*, uint32_t)
     __asm__("_ZN5D2CMP3SRC11SpriteCache22SPRITECACHE_EvictEntryEP15D2GfxMemoryStrcP22D2SpriteCacheEntryStrcj");
+extern "C" void hs_panel_art_flush(void);  // panel_art_lazy.cpp
 extern D2PoolManagerStrc* hs_tile_lru_pool;
 // The PS2 heap's hold (backend/ps2/memory.cpp); absent elsewhere.
 extern "C" void hs_heap_hold_big(size_t n, uint32_t ms) __attribute__((weak));
@@ -74,6 +75,7 @@ HS_FC void CLIENT_AllocAct(uint8_t nActNo, int32_t nMapSeed, int32_t nAutomap, u
         hs_sgpDrlgAct = nullptr;
         hs_SPRITECACHE_Init(1);
         hs_GFX_InitLRUCache(hs_tile_lru_pool, hs_tile_lru_bytes);
+        hs_panel_art_flush();
         size_t afterTiles = in_use();
         // Sprites: as SPRITECACHE_ReleaseMemory does at shutdown, evict
         // least recently used first until the cache is empty or an entry is
