@@ -18,6 +18,7 @@
 // FOG_* imports). Calls inside that object reach Fog's originals, which is
 // what Fog's internals need. Off on Linux and Windows (they report more RAM).
 // The EE never pre-empts a thread, so the lists need no lock there.
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -170,67 +171,114 @@ Hdr* ours(void* p) {
 // couldn't use (1 MB at the first retail-cap run). Zeroed there by the backend.
 bool in_region(size_t n) { return n >= kRegionFrom; }
 
+// Arenas: memory reserved once and never given back, first fit with
+// coalescing, for owners whose churn would otherwise break up the shared heap.
+// When an arena is full its owner's blocks go to the heap as before.
+//
 // The client's sound samples (whole WAVs, 30-650 KiB, loaded and evicted all
-// the time under its cache budget, overrides/sprite_cache_cap.cpp) get an
-// arena of their own: in the shared heap their churn left 1.3 MB free in
-// pieces of 73 KiB or less, and a fight's next big block failed (PORTING_LOG,
-// 2026-11-20). Reserved at the first sound, never given back; first fit with
-// coalescing; when it's full, samples go to the heap as before.
-constexpr size_t kSoundArena = 512u << 10;
+// the time under its cache budget, overrides/sprite_cache_cap.cpp): in the
+// shared heap their churn left 1.3 MB free in pieces of 73 KiB or less, and a
+// fight's next big block failed (PORTING_LOG, 2026-11-20). Reserved at the
+// first sound.
+//
+// The sprite cache (the decoded frames, Codec.cpp:0x561; the compressed files
+// read for decoding, SpriteCache.cpp:0x3da; the cache's own blocks,
+// SpriteCache.cpp:0x517/0x96d): 20-600 KiB blocks evicted
+// least-recently-used under its 2 MB budget; the heap failure in the Cold
+// Plains had 289 KiB free in pieces of 61 KiB or less (PORTING_LOG, 2026-11-25).
+// Off by default: measured at 2.5 MB (PORTING_LOG, 2026-11-26) it cut the
+// heap's unusable free space in a fight from 1,433 to 317 KiB but didn't make
+// fights faster, and the all-acts route then ran out of memory on an act change
+// with 708 KiB of the arena unused. Set a size to measure again.
+#ifndef HS_SPRITE_ARENA_KIB  // compile definition; 0: no sprite arena
+#  define HS_SPRITE_ARENA_KIB 0
+#endif
 struct Span { uint32_t at, size; };
-uint8_t* g_arena;
-Span g_arenaFree[64];
-int g_arenaSpans;
-bool g_nextIsSound;  // set by the D2FILE_AllocAndLoadD2File wrapper around a sound load
+struct Arena {
+    const char* what;
+    size_t bytes;
+    int cap;  // free spans it can track
+    Span* free;
+    uint8_t* base;
+    int spans;
+    size_t used, peak, misses;
+};
+Span g_soundSpans[64];
+Span g_spriteSpans[1024];  // one per cached block at worst, and the cache holds hundreds
+Arena g_sound = {"sound sample", 512u << 10, 64, g_soundSpans};
+Arena g_sprite = {"sprite cache", (size_t)HS_SPRITE_ARENA_KIB << 10, 1024, g_spriteSpans};
+Arena* g_next;  // the arena for the next raw_alloc: set by take() and the sound-load wrapper
 
-bool in_arena(const void* p) { return g_arena && (const uint8_t*)p >= g_arena && (const uint8_t*)p < g_arena + kSoundArena; }
-void* arena_alloc(size_t bytes) {
-    if (!g_arena) {
-        g_arena = (uint8_t*)hs_vm_reserve(kSoundArena, 64);
-        if (!g_arena) return nullptr;
-        g_arenaFree[0] = {0, (uint32_t)kSoundArena};
-        g_arenaSpans = 1;
-        hs_log("fog: %u KiB sound sample arena", (unsigned)(kSoundArena >> 10));
+bool in(const Arena& a, const void* p) { return a.base && (const uint8_t*)p >= a.base && (const uint8_t*)p < a.base + a.bytes; }
+bool in_arena(const void* p) { return in(g_sound, p) || in(g_sprite, p); }
+void* arena_alloc(Arena& a, size_t bytes) {
+    if (!a.bytes) return nullptr;
+    if (!a.base) {
+        a.base = (uint8_t*)hs_vm_reserve(a.bytes, 64);
+        if (!a.base) { a.bytes = 0; return nullptr; }
+        a.free[0] = {0, (uint32_t)a.bytes};
+        a.spans = 1;
+        hs_log("fog: %u KiB %s arena", (unsigned)(a.bytes >> 10), a.what);
     }
     bytes = (bytes + 15) & ~(size_t)15;
-    for (int i = 0; i < g_arenaSpans; i++) {
-        if (g_arenaFree[i].size < bytes) continue;
-        uint32_t at = g_arenaFree[i].at;
-        g_arenaFree[i].at += (uint32_t)bytes;
-        g_arenaFree[i].size -= (uint32_t)bytes;
-        if (!g_arenaFree[i].size) {
-            memmove(&g_arenaFree[i], &g_arenaFree[i + 1], sizeof(Span) * (size_t)(g_arenaSpans - i - 1));
-            g_arenaSpans--;
+    for (int i = 0; i < a.spans; i++) {
+        if (a.free[i].size < bytes) continue;
+        uint32_t at = a.free[i].at;
+        a.free[i].at += (uint32_t)bytes;
+        a.free[i].size -= (uint32_t)bytes;
+        if (!a.free[i].size) {
+            memmove(&a.free[i], &a.free[i + 1], sizeof(Span) * (size_t)(a.spans - i - 1));
+            a.spans--;
         }
-        return g_arena + at;
+        a.used += bytes;
+        if (a.used > a.peak) a.peak = a.used;
+        return a.base + at;
     }
+    a.misses++;
     return nullptr;
 }
-void arena_free(void* p, size_t bytes) {
+void arena_free(Arena& a, void* p, size_t bytes) {
     bytes = (bytes + 15) & ~(size_t)15;
-    uint32_t at = (uint32_t)((uint8_t*)p - g_arena);
+    uint32_t at = (uint32_t)((uint8_t*)p - a.base);
     int i = 0;
-    while (i < g_arenaSpans && g_arenaFree[i].at < at) i++;
-    if (g_arenaSpans == 64) return;  // leak rather than corrupt
-    memmove(&g_arenaFree[i + 1], &g_arenaFree[i], sizeof(Span) * (size_t)(g_arenaSpans - i));
-    g_arenaFree[i] = {at, (uint32_t)bytes};
-    g_arenaSpans++;
-    if (i + 1 < g_arenaSpans && g_arenaFree[i].at + g_arenaFree[i].size == g_arenaFree[i + 1].at) {
-        g_arenaFree[i].size += g_arenaFree[i + 1].size;
-        memmove(&g_arenaFree[i + 1], &g_arenaFree[i + 2], sizeof(Span) * (size_t)(g_arenaSpans - i - 2));
-        g_arenaSpans--;
+    while (i < a.spans && a.free[i].at < at) i++;
+    a.used -= bytes;
+    // Joins the span before and/or after it when they touch; a new span only
+    // when neither does. Out of spans: leak the block rather than corrupt.
+    bool joinPrev = i > 0 && a.free[i - 1].at + a.free[i - 1].size == at;
+    bool joinNext = i < a.spans && at + bytes == a.free[i].at;
+    if (joinPrev && joinNext) {
+        a.free[i - 1].size += (uint32_t)bytes + a.free[i].size;
+        memmove(&a.free[i], &a.free[i + 1], sizeof(Span) * (size_t)(a.spans - i - 1));
+        a.spans--;
+    } else if (joinPrev) {
+        a.free[i - 1].size += (uint32_t)bytes;
+    } else if (joinNext) {
+        a.free[i].at = at;
+        a.free[i].size += (uint32_t)bytes;
+    } else if (a.spans < a.cap) {
+        memmove(&a.free[i + 1], &a.free[i], sizeof(Span) * (size_t)(a.spans - i));
+        a.free[i] = {at, (uint32_t)bytes};
+        a.spans++;
     }
-    if (i > 0 && g_arenaFree[i - 1].at + g_arenaFree[i - 1].size == g_arenaFree[i].at) {
-        g_arenaFree[i - 1].size += g_arenaFree[i].size;
-        memmove(&g_arenaFree[i], &g_arenaFree[i + 1], sizeof(Span) * (size_t)(g_arenaSpans - i - 1));
-        g_arenaSpans--;
-    }
+}
+size_t arena_largest(const Arena& a) {
+    size_t m = 0;
+    for (int i = 0; i < a.spans; i++) if (a.free[i].size > m) m = a.free[i].size;
+    return m;
+}
+// The sprite cache's allocation sites (file and line as the game passes them).
+bool sprite_site(const char* file, int32_t line) {
+    if (!file) return false;
+    if (line == 0x561) return strstr(file, "Codec.cpp") != nullptr;
+    if (line == 0x517 || line == 0x96d || line == 0x3da) return strstr(file, "SpriteCache.cpp") != nullptr;
+    return false;
 }
 
 Hdr* raw_alloc(size_t n) {
-    if (g_nextIsSound) {
-        g_nextIsSound = false;
-        if (Hdr* h = (Hdr*)arena_alloc(sizeof(Hdr) + n)) {
+    if (Arena* a = g_next) {
+        g_next = nullptr;
+        if (Hdr* h = (Hdr*)arena_alloc(*a, sizeof(Hdr) + n)) {
             memset(h + 1, 0, n);
             return h;
         }
@@ -243,7 +291,8 @@ Hdr* raw_alloc(size_t n) {
     return h;
 }
 void raw_free(Hdr* h) {
-    if (in_arena(h)) arena_free(h, sizeof(Hdr) + h->size);
+    if (in(g_sound, h)) arena_free(g_sound, h, sizeof(Hdr) + h->size);
+    else if (in(g_sprite, h)) arena_free(g_sprite, h, sizeof(Hdr) + h->size);
     else if (in_region(h->size)) hs_vm_release(h, sizeof(Hdr) + h->size);
     else free(h);
 }
@@ -276,6 +325,7 @@ void* take(D2PoolManagerStrc* m, size_t n, const char* file, int32_t line) {
     // everything to malloc itself, exact-size already; only its big blocks are
     // taken, to keep them out of malloc's heap.
     if (((m && m->nPoolId) || (!m && sys().pManagers[0].nPoolId)) && !in_region(n)) return nullptr;
+    if (!g_next && sprite_site(file, line)) g_next = &g_sprite;
     Hdr* h = raw_alloc(n);
     if (!h) return nullptr;  // let Fog try (and report) instead
     counted(h, n, site_of(file, line));
@@ -325,6 +375,21 @@ extern "C" int hs_fog_freed_while_watched(const void* p) {
     return g_watchCount > 256 ? -1 : 0;
 }
 
+extern "C" void* hs_load_trimmed_dc6(D2PoolManagerStrc* m, char* name, uint32_t* sizeOut);
+namespace {
+// DATA\GLOBAL\UI\Loading\Loadingscreen.dc6, or DATA\LOCAL\UI\LoadingScreen.dc6.
+bool is_loading_screen(const char* name) {
+    if (!name) return false;
+    const char* b = name;
+    for (const char* c = name; *c; c++)
+        if (*c == '\\' || *c == '/') b = c + 1;
+    const char want[] = "loadingscreen.";
+    for (size_t i = 0; i < sizeof want - 1; i++)
+        if (!b[i] || (char)tolower((unsigned char)b[i]) != want[i]) return false;
+    return true;
+}
+}  // namespace
+
 // The owners, now: the first heap failure prints them (backend/ps2/memory.cpp).
 extern "C" void hs_mem_report_owners(void) {
     g_reports = 0;
@@ -335,6 +400,12 @@ void hs_mem_report_fog_exact(void) {
     if (g_on == 1)
         hs_log("  fog exact-size: %u allocs, %u KiB live, %u KiB peak, %u ever under 16-byte aligned", (unsigned)g_count,
                (unsigned)(g_live >> 10), (unsigned)(g_peak >> 10), (unsigned)g_under16);
+    const Arena* arenas[] = {&g_sound, &g_sprite};
+    for (const Arena* a : arenas)
+        if (g_on == 1 && a->base)
+            hs_log("  fog %s arena: %u/%u KiB used (peak %u), largest free %u KiB in %d spans, %u blocks sent to the heap",
+                   a->what, (unsigned)(a->used >> 10), (unsigned)(a->bytes >> 10), (unsigned)(a->peak >> 10),
+                   (unsigned)(arena_largest(*a) >> 10), a->spans, (unsigned)a->misses);
     // The biggest owners, every fourth report: live KiB, blocks, peak KiB.
     if (g_on != 1 || g_reports++ % 4) return;
     int top[12];
@@ -445,9 +516,14 @@ void FreeMemoryPool(D2PoolManagerStrc* m) {
 namespace D2Hell {
 HS_FOG_CC void* D2FILE_AllocAndLoadD2File(D2PoolManagerStrc* m, char* name, uint32_t* size, char* file, int32_t line) {
     uint32_t n = 0;
-    g_nextIsSound = g_on == 1 && file && strstr(file, "SoundHdr");
-    void* p = hs_orig_AllocAndLoad(m, name, &n, file, line);
-    g_nextIsSound = false;
+    // The act-change loading screen: a few of its frames, not all 651 KiB
+    // (overrides/loading_screen_trim.cpp).
+    void* p = g_on == 1 && is_loading_screen(name) ? hs_load_trimmed_dc6(m, name, &n) : nullptr;
+    if (!p) {
+        g_next = g_on == 1 && file && strstr(file, "SoundHdr") ? &g_sound : nullptr;
+        p = hs_orig_AllocAndLoad(m, name, &n, file, line);
+        g_next = nullptr;
+    }
     if (size) memcpy(size, &n, sizeof n);  // the caller's size can be misaligned (UBSan build)
     if (Hdr* h = ours(p)) {
         site_sub(h, h->size);
