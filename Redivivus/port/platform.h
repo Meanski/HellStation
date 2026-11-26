@@ -174,6 +174,9 @@ void     hs_audio_voice_play(int v, int playing);
 uint64_t hs_audio_voice_played(int v);
 // Linear volumes 0..32768 per side; rate in Hz.
 void     hs_audio_voice_params(int v, int volLeft, int volRight, uint32_t rate);
+// Converted sounds kept for replay (PS2 only; weak elsewhere, 0 = not kept).
+int      hs_audio_store_take(int v, uint32_t frames) __attribute__((weak));
+int      hs_audio_store_put(int v, int handle, uint32_t frames) __attribute__((weak));
 
 // ---- A second-level cache for decoded sprites (optional) ---------------------
 // Memory outside the game's heap (the PS2's IOP) holding copies of decodes,

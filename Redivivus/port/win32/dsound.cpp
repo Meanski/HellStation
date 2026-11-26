@@ -286,6 +286,32 @@ HRESULT WINAPI B_Stop(Buffer* b) {
 }
 HRESULT WINAPI B_Restore(Buffer*) { return kOk; }
 
+// For overrides/sound_spu_cache.cpp: keep what a buffer was just filled with
+// (its first `bytes`, written from offset 0 and not yet played) in the backend's
+// replay store, and fill a buffer from there as a whole-buffer write would.
+extern "C" int hs_dsound_keep(void* buffer, uint32_t bytes) {
+    Buffer* b = (Buffer*)buffer;
+    if (!hs_audio_store_take || !b || b->primary || b->voice < 0 || b->bits != 16 || b->playing || b->origin != 0)
+        return 0;
+    lock();
+    int h = hs_audio_store_take(b->voice, bytes / frame_bytes(b));
+    unlock();
+    return h;
+}
+extern "C" int hs_dsound_fill_kept(void* buffer, int handle) {
+    Buffer* b = (Buffer*)buffer;
+    if (!hs_audio_store_put || !b || b->primary || b->voice < 0 || b->bits != 16 || b->playing || !b->size) return 0;
+    lock();
+    restart(b, 0);
+    int ok = hs_audio_store_put(b->voice, handle, b->size / frame_bytes(b));
+    if (ok) {
+        b->fresh = false;
+        b->expect = 0;  // a whole-buffer write from 0 ends where it began
+    }
+    unlock();
+    return ok;
+}
+
 const BufferVtbl kBufferVtbl = {
     B_QueryInterface, B_AddRef,  B_Release, B_GetCaps,  B_GetCurrentPosition, B_GetFormat,          B_GetVolume,
     B_GetPan,         B_GetFrequency, B_GetStatus, B_Initialize, B_Lock, B_Play, B_SetCurrentPosition, B_SetFormat,

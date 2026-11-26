@@ -1667,3 +1667,42 @@ inside Act 3's load with no report and no failure, most likely the route's time 
 the profiler. Two sightings of the stall in about 26 runs remain unexplained; the next
 time it appears on the plain build, its log has no halt and no crash screen, which tells it
 apart from these.
+
+## 2026-11-27: sounds replay from SPU2 memory; town to town reaches Act 5
+
+**In short:** a sound's converted copy is kept in the SPU2's own memory after its first play,
+so the game's main-RAM copy of the file goes and a replay reads no file. The client's sound
+budget drops from 448 to 256 KiB and its arena from 512 to 288 KiB (224 KiB back to the heap,
+in one piece, at boot). Waypointing town to town on the retail heap now gets through Acts 1-5,
+three runs of three (every earlier run ran out in Act 4's town). Fight frame times unchanged.
+
+- **Measured first**: in a Black Marsh fight the voices' rings use at most 818 KiB of the
+  SPU2's 1,920 KiB; the client's sound cache held up to 438 KiB, 388 KiB of it sounds
+  that were playing. But a sound that doesn't loop and is shorter than its channel's buffer
+  (every cached sound: longer ones stream) is written into the buffer whole at its start
+  (`SOUNDSMP_LoadWavDataIntoBuffer`), and its PCM is never read again.
+- **The store** (`backend/ps2/audio.cpp`): the top 640 KiB of SPU2 memory (the rings keep
+  1,280). After such a load, the ring's blocks are copied there (through the IOP: read back,
+  written again); a later play copies them into a ring with the loop flags of their new
+  positions, then 0.74 s of silent blocks (the game stops a sound within 50 ms of its end
+  and clears behind the play position itself). Filled in order, the oldest overwritten.
+  Checked: the first 20 replays read back from the ring identical to the kept blocks, and
+  not silent.
+- **The game side** (`overrides/sound_spu_cache.cpp`, wraps on `SOUNDSMP_LoadWavDataIntoBuffer`
+  and `SOUNDHDR_LoadSoundFile`): after the first play the row's file is freed and swapped for
+  a 16-byte token that counts nothing against the budget; a token play fills the channel from
+  the store and sets the channel's fields as the original write would; a sound evicted and
+  asked for again loads as a token without reading its file. If the store has overwritten it,
+  the file is read once into a temporary block and kept again. Looping and streamed sounds
+  and the menu's own sounds are untouched.
+- **Numbers**: fight, 14 rounds: 1,036 plays filled from SPU2, 0-14 read again; sound arena
+  peak 266 of 288 KiB (was 494 of 512). A fill cost 15.5 ms with the whole buffer padded
+  with silence, 6.5 ms with 0.74 s of it. An early version padded in 64 small appends and
+  the main thread's waits went from 1-4 s to 20-112 s per 250 frames; with blocks written
+  straight, a fight's frame times match the run before the change (33-44 ms after the first
+  minute). One later fight had a 400 ms stretch: 8,700 decodes in a Poison Nova pack, the
+  known decode thrash; the fills were about 1.3 s of each 30 s there.
+- **Route**: `drive.py hop 5`, three runs: Acts 2, 3, 4 and 5 arrived, no heap failure.
+- **Not checked**: by ear. The Linux build compiles but its link was killed for memory again
+  (Docker has about 7.6 GB, most of it used by other containers); the replay is off there
+  (no store), so Linux behaviour is unchanged.

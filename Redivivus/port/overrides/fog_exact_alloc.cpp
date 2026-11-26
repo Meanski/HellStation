@@ -205,7 +205,13 @@ struct Arena {
 };
 Span g_soundSpans[64];
 Span g_spriteSpans[1024];  // one per cached block at worst, and the cache holds hundreds
-Arena g_sound = {"sound sample", 512u << 10, 64, g_soundSpans};
+// The client's sound files (sprite_cache_cap.cpp's HS_SOUND_CACHE_KIB, plus room
+// for its pieces). With sounds replayed from SPU2 (sound_spu_cache.cpp) a file
+// stays only until its first play, unless it loops.
+#ifndef HS_SOUND_ARENA_KIB
+#  define HS_SOUND_ARENA_KIB 288
+#endif
+Arena g_sound = {"sound sample", (size_t)HS_SOUND_ARENA_KIB << 10, 64, g_soundSpans};
 Arena g_sprite = {"sprite cache", (size_t)HS_SPRITE_ARENA_KIB << 10, 1024, g_spriteSpans};
 Arena* g_next;  // the arena for the next raw_alloc: set by take() and the sound-load wrapper
 

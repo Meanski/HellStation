@@ -224,3 +224,28 @@ HS_FC void SOUND_PlaySoundEffect(uint8_t* path) {
     hs_orig_SOUND_PlaySoundEffect(path);
 }
 }  // namespace D2Sound::Src::D2SoundFast
+
+// How much of the client's sound cache is playing and how much is only kept for
+// next time: sampled about once a second (backend/ps2/audio.cpp), reported with
+// the peaks. Measures what keeping idle sounds out of main RAM could give back.
+extern "C" void hs_sound_cache_sample(bool report) {
+    static uint32_t s_peakPlaying, s_peakAll;
+    uint32_t playing = 0, all = 0;
+    for (int32_t id = 1;; id++) {
+        uint8_t* row = hs_SoundRow(id);
+        if (!row) break;
+        void* data;
+        int32_t bytes, refs;
+        memcpy(&data, row + 0x6c, sizeof data);
+        if (!data) continue;
+        memcpy(&bytes, row + 0x70, 4);
+        memcpy(&refs, row + 0x8a, 4);
+        all += (uint32_t)bytes;
+        if (refs > 0) playing += (uint32_t)bytes;
+    }
+    if (playing > s_peakPlaying) s_peakPlaying = playing;
+    if (all > s_peakAll) s_peakAll = all;
+    if (report)
+        hs_log("sound cache: %u KiB kept, %u KiB of it playing (peaks %u and %u KiB)", all >> 10, playing >> 10,
+               s_peakAll >> 10, s_peakPlaying >> 10);
+}

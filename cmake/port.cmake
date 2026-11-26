@@ -84,6 +84,7 @@ set(HS_PORT_OVERRIDES
     "D2Win|_ZN5D2Win3Src12D2WinPalette25D2WINPAL_LoadPaletteFilesEPcS2_|_ZL21gnPaletteIndexCounter=hs_D2Win_gnPaletteIndexCounter,_ZL21gPaletteTransposeBase=hs_D2Win_gPaletteTransposeBase,_ZL18gPaletteMenuInGame=hs_D2Win_gPaletteMenuInGame,_ZL19gPaletteAct1Outdoor=hs_D2Win_gPaletteAct1Outdoor,_ZL12gPaletteAct2=hs_D2Win_gPaletteAct2,_ZL13gPaletteUnits=hs_D2Win_gPaletteUnits,_ZL22gPaletteDataMenuInGame=hs_D2Win_gPaletteDataMenuInGame,_ZL27MostLikelyCurrentPalletePtr=hs_D2Win_MostLikelyCurrentPalletePtr,_ZL16gPaletteDataBase=hs_D2Win_gPaletteDataBase,_ZL12gPaletteAct5=hs_D2Win_gPaletteAct5"
     # The sprite cache's control block, for emptying it at an act change (overrides/act_change_flush.cpp).
     "D2CMP|-|_ZL24D2GfxMemoryStrc_0089db60=hs_D2CMP_GfxMemory"
+    "D2Client|-|_ZL24gnSoundBufferBytesLoaded=hs_D2Client_gnSoundBufferBytesLoaded"
     "Storm|-|_ZN5Storm6Source4SMemL29SMemCalculateAllocationLayoutEjPiS2_S2_S2_=hs_Storm_SMemCalculateAllocationLayout,_ZL11DebugMemory=hs_Storm_DebugMemory,_ZL13ProtectMemory=hs_Storm_ProtectMemory"
     "D2CMP|_ZN5D2CMP3SRC8LRUCache15LRUCACHE_UnlinkEP18D2LRUCacheNodeStrcP14D2LRUCacheStrc|_ZN5D2CMP3SRC8LRUCacheL18LRUCACHE_PopOldestEP14D2LRUCacheStrc=hs_D2CMP_LRUCACHE_PopOldest"
     "Storm|-|_ZN5Storm6Source5SFileL21SFILE_SearchHashTableEP13D2ArchiveStrcscPc=hs_Storm_SFILE_SearchHashTable,_ZN5Storm6Source5SFileL10SFILE_HashEiPc=hs_Storm_SFILE_Hash"
@@ -133,6 +134,8 @@ set(HS_PORT_WRAPS
     "D2Client|Source/D2Client/Sound/SoundHdr.cpp|_ZN8D2Client5Sound8SoundHdr13SOUNDHDR_InitEj"
     "D2Sound|Source/D2Sound/Src/D2SoundFast.cpp|_ZN7D2Sound3Src11D2SoundFast17SOUND_LoadWavFileEPc"
     "D2Sound|Source/D2Sound/Src/D2SoundFast.cpp|_ZN7D2Sound3Src11D2SoundFast21SOUND_PlaySoundEffectEPh"
+    "D2Sound|Source/D2Sound/Src/D2SoundSmp.cpp|_ZN7D2Sound3Src10D2SoundSmp30SOUNDSMP_LoadWavDataIntoBufferEP14D2SoundSmpStrcPij"
+    "D2Client|Source/D2Client/Sound/SoundHdr.cpp|_ZN8D2Client5Sound8SoundHdr22SOUNDHDR_LoadSoundFileEiii"
     # Not a definition: Codec.cpp's calls to memset (overrides/dcc_clear.cpp).
     "D2CMP|Source/D2CMP/SRC/Codec.cpp|memset"
 )

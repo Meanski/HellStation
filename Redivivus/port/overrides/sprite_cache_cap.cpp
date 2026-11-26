@@ -45,8 +45,10 @@ constexpr uint32_t kSmallRamTileLru = HS_TILE_LRU_KIB << 10;
 // The client's sound sample cache (whole WAVs in main RAM; D2Client
 // Sound/SoundHdr.cpp, least recently used first out): the game gives it 10% of
 // RAM above 11 MB, at least 3 MB. Full, it evicts or skips loading a sound.
+// With sounds replayed from SPU2 (sound_spu_cache.cpp), played sounds count
+// nothing here, so it holds sounds loaded and not yet played, and looping ones.
 #ifndef HS_SOUND_CACHE_KIB
-#  define HS_SOUND_CACHE_KIB 448
+#  define HS_SOUND_CACHE_KIB 256
 #endif
 constexpr uint32_t kSmallRamSoundCache = HS_SOUND_CACHE_KIB << 10;
 bool small_ram() {

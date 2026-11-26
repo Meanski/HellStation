@@ -32,6 +32,9 @@ constexpr int kVoices = 32;       // platform voices
 constexpr int kHwVoices = 48;     // SPU2 voices, 24 per core
 constexpr uint32_t kGroupFrames = 112;  // four ADPCM blocks: one 64-byte write
 constexpr uint32_t kSpuBase = 0x10000, kSpuEnd = 0x1F0000;
+// The top of SPU2 memory keeps converted sounds for replay (hs_audio_store_*);
+// the voices' rings get the rest (their peak in a fight: 818 KiB).
+constexpr uint32_t kStoreBytes = 640u << 10, kStoreAt = kSpuEnd - kStoreBytes;
 constexpr uint32_t kPollTicksMs = 4;
 
 // ---- RPC ---------------------------------------------------------------------
@@ -195,7 +198,18 @@ uint32_t ring_format(uint32_t blocks) {
     }
     return at;
 }
+// SPU2 memory in rings voices are using, now and at most (spare rings count as free).
+uint32_t g_ringsInUse, g_ringsPeak;
+uint32_t ring_take_raw(uint32_t blocks);
 uint32_t ring_take(uint32_t blocks) {
+    uint32_t at = ring_take_raw(blocks);
+    if (at) {
+        g_ringsInUse += blocks * 16;
+        if (g_ringsInUse > g_ringsPeak) g_ringsPeak = g_ringsInUse;
+    }
+    return at;
+}
+uint32_t ring_take_raw(uint32_t blocks) {
     for (int i = 0; i < g_spareCount; i++) {
         if (g_spare[i].blocks != blocks) continue;
         uint32_t at = g_spare[i].at;
@@ -211,6 +225,7 @@ uint32_t ring_take(uint32_t blocks) {
     return at;
 }
 void ring_give(uint32_t at, uint32_t blocks) {
+    g_ringsInUse -= blocks * 16;
     if (g_spareCount < (int)(sizeof g_spare / sizeof g_spare[0])) g_spare[g_spareCount++] = {at, blocks};
     else spu_free(at, blocks * 16);
 }
@@ -287,6 +302,170 @@ void key(Voice& v, bool on) {
 uint64_t g_encodedBlocks, g_encodedResets, g_unplayed;  // for the 30 s report
 
 // Brings every playing voice's played count up to date.
+
+// ---- Replay store: converted sounds kept in SPU2 memory ----------------------------
+// A sound the game loads whole into a buffer (non-looping, shorter than the
+// buffer) is all in its voice's ring, converted, before it plays. Its blocks are
+// copied into the store; a later play of it copies them back into a ring
+// instead of the game reading and converting the file again, so the game's
+// main-RAM copy of the file can go (overrides/sound_spu_cache.cpp). The store
+// is filled in order and wraps, overwriting the oldest entries.
+struct StoreEntry {
+    uint32_t at, blocks;  // SPU2 address; blocks per channel
+    uint32_t ringBlocks;  // the ring size it was taken from
+    uint16_t gen;
+    uint8_t channels, live;
+};
+constexpr int kStoreEntries = 256;
+StoreEntry g_store[kStoreEntries];
+uint32_t g_storeNext = kStoreAt;  // where the next entry goes
+uint32_t g_storeLive, g_storeTakes, g_storePuts, g_storeMisses;
+uint16_t g_storeGen;
+unsigned store_count() {
+    unsigned n = 0;
+    for (const StoreEntry& e : g_store) n += e.live;
+    return n;
+}
+void store_drop_overlapping(uint32_t at, uint32_t bytes) {
+    for (StoreEntry& e : g_store) {
+        if (!e.live) continue;
+        uint32_t len = e.blocks * 16 * e.channels;
+        if (e.at < at + bytes && at < e.at + len) {
+            e.live = 0;
+            g_storeLive -= len;
+        }
+    }
+}
+// SPU2 -> SPU2 through the RPC buffer, `bytes` a multiple of 64; the copy's
+// loop flags are rewritten for the blocks' new ring positions when ringBlocks
+// is set (from ring block `first`), cleared when it isn't.
+void spu_copy(uint32_t from, uint32_t to, uint32_t bytes, uint32_t first, uint32_t ringBlocks) {
+    const uint32_t chunk = HSA_RPC_BUFFER - HSA_HEADER;
+    for (uint32_t done = 0; done < bytes; done += chunk) {
+        uint32_t n = bytes - done < chunk ? bytes - done : chunk;
+        g_rpc[0] = from + done;
+        g_rpc[1] = n;
+        call(HSA_READ, 64, HSA_HEADER + n);
+        uint8_t* d = (uint8_t*)g_rpc + HSA_HEADER;
+        for (uint32_t i = 0; i < n / 16; i++)
+            d[i * 16 + 1] = ringBlocks ? block_flags(first + done / 16 + i, ringBlocks) : 0x02;
+        spu_write(to + done, n);
+    }
+}
+}  // namespace
+
+// Keeps the first `frames` of a voice that was reset and filled but hasn't
+// played: returns a handle (> 0) for hs_audio_store_put, or 0.
+int hs_audio_store_take(int id, uint32_t frames) {
+    hs_mutex_lock(g_lock);
+    Voice* v = voice(id);
+    int handle = 0;
+    uint32_t blocks = (frames + kGroupFrames - 1) / kGroupFrames * 4;
+    if (v && !v->playing && v->played == 0 && blocks && v->appended >= (uint64_t)blocks * 28 && blocks <= v->blocks) {
+        uint32_t bytes = blocks * 16 * (uint32_t)v->channels;
+        if (bytes <= kStoreBytes / 4) {
+            if (g_storeNext + bytes > kSpuEnd) g_storeNext = kStoreAt;  // wrap to the oldest
+            int slot = -1;
+            for (int i = 0; i < kStoreEntries && slot < 0; i++)
+                if (!g_store[i].live) slot = i;
+            if (slot < 0) {  // the table is full: the entry that comes next in SPU2 order goes
+                slot = 0;
+                for (int i = 1; i < kStoreEntries; i++)
+                    if ((g_store[i].at - g_storeNext) < (g_store[slot].at - g_storeNext)) slot = i;
+                g_store[slot].live = 0;
+                g_storeLive -= g_store[slot].blocks * 16 * g_store[slot].channels;
+            }
+            store_drop_overlapping(g_storeNext, bytes);
+            StoreEntry& e = g_store[slot];
+            e = StoreEntry{g_storeNext, blocks, v->blocks, ++g_storeGen ? g_storeGen : ++g_storeGen, (uint8_t)v->channels, 1};
+            for (int c = 0; c < v->channels; c++) spu_copy(v->ring[c], e.at + (uint32_t)c * blocks * 16, blocks * 16, 0, 0);
+            g_storeNext += bytes;
+            g_storeLive += bytes;
+            g_storeTakes++;
+            handle = (int)((uint32_t)e.gen << 8 | (uint32_t)slot) + 1;
+        }
+    }
+    hs_mutex_unlock(g_lock);
+    return handle;
+}
+
+// Fills a freshly reset voice from a kept sound, then silence up to `frames`
+// (the whole buffer, as the game writes it). 0 if the entry was overwritten or
+// doesn't fit this voice: the caller loads the sound as before.
+int hs_audio_store_put(int id, int handle, uint32_t frames) {
+    hs_mutex_lock(g_lock);
+    Voice* v = voice(id);
+    uint32_t h = (uint32_t)handle - 1, slot = h & 0xff;
+    StoreEntry* e = handle > 0 && slot < (uint32_t)kStoreEntries ? &g_store[slot] : nullptr;
+    bool ok = v && e && e->live && e->gen == (uint16_t)(h >> 8) && e->channels == v->channels &&
+              e->ringBlocks == v->blocks && !v->playing && v->appended == 0 && v->carried == 0 && v->played == 0;
+    if (ok) {
+        for (int c = 0; c < v->channels; c++)
+            spu_copy(e->at + (uint32_t)c * e->blocks * 16, v->ring[c], e->blocks * 16, 0, v->blocks);
+        v->appended = (uint64_t)e->blocks * 28;
+        v->enc[0] = v->enc[1] = Encoder{};
+        g_storePuts++;
+        // The first 20 puts: the ring reads back as the kept blocks (flags aside).
+        static int s_checks;
+        if (s_checks < 20) {
+            s_checks++;
+            static uint8_t a[1024];
+            uint32_t n = e->blocks * 16 < sizeof a ? e->blocks * 16 : (uint32_t)sizeof a, bad = 0;
+            g_rpc[0] = e->at;
+            g_rpc[1] = n;
+            call(HSA_READ, 64, HSA_HEADER + n);
+            memcpy(a, (uint8_t*)g_rpc + HSA_HEADER, n);
+            g_rpc[0] = v->ring[0];
+            g_rpc[1] = n;
+            call(HSA_READ, 64, HSA_HEADER + n);
+            const uint8_t* r = (uint8_t*)g_rpc + HSA_HEADER;
+            for (uint32_t i = 0; i < n; i++)
+                if ((i & 15) != 1 && a[i] != r[i]) bad++;
+            uint32_t loud = 0;
+            for (uint32_t i = 0; i < n; i += 16) loud += (a[i] & 15) < 12;  // shift < 12: not silence
+            hs_log("sound replay check %d: %u blocks, first %u bytes %s, %u of %u blocks not silent", s_checks,
+                   e->blocks, n, bad ? "DIFFER" : "match", loud, n / 16);
+        }
+    } else {
+        g_storeMisses++;
+    }
+    if (ok) {
+        // Then silence up to `frames`, as whole groups of silent blocks (what the
+        // encoder makes of zeros), written straight to the ring: never past the
+        // ring's last group, as hs_audio_voice_append's room rule.
+        // Only 16,384 frames (0.74 s) of it: the game stops a sound within 50 ms
+        // of its end (its sound thread's poll) and clears the buffer behind the
+        // play position itself, so the rest of the ring is never heard.
+        uint64_t end = (uint64_t)frames / kGroupFrames * kGroupFrames;
+        if (end > v->appended + 16384) end = (v->appended + 16384) / kGroupFrames * kGroupFrames;
+        uint64_t room = (uint64_t)v->blocks * 28 - kGroupFrames;
+        if (end > room) end = room;
+        while (v->appended < end) {
+            uint32_t block = (uint32_t)((v->appended / 28) % v->blocks);
+            uint32_t n = (uint32_t)((end - v->appended) / 28);
+            if (n > v->blocks - block) n = v->blocks - block;
+            if (n > 1024) n = 1024;
+            for (int c = 0; c < v->channels; c++) {
+                uint8_t* out = (uint8_t*)g_rpc + HSA_HEADER;
+                for (uint32_t i = 0; i < n; i++) {
+                    memset(out + i * 16, 0, 16);
+                    out[i * 16] = 12;
+                    out[i * 16 + 1] = block_flags(block + i, v->blocks);
+                }
+                spu_write(v->ring[c] + block * 16, n * 16);
+            }
+            v->appended += (uint64_t)n * 28;
+        }
+        // The frames past the last whole group the game's write would have carried; silence either way.
+    }
+    hs_mutex_unlock(g_lock);
+    return ok;
+}
+namespace {
+}  // namespace
+extern "C" void hs_sound_cache_sample(bool report) __attribute__((weak));
+extern "C" void hs_sound_replay_report(void) __attribute__((weak));
+namespace {
 void poll(bool force) {
     uint32_t now = hs_ticks_ms();
     if (!force && g_polled && now - g_lastPoll < kPollTicksMs) return;
@@ -294,8 +473,14 @@ void poll(bool force) {
     memcpy(g_nax, g_rpc, sizeof g_nax);
     // Every 30 s: how many voices play, and how many of them the SPU2 is
     // sounding (envelope above zero). The only check short of listening.
-    static uint32_t s_lastReport;
+    static uint32_t s_lastReport, s_lastSample;
+    if (hs_sound_cache_sample && now - s_lastSample > 1000) {
+        s_lastSample = now;
+        hs_sound_cache_sample(false);
+    }
     if (now - s_lastReport > 30000) {
+        if (hs_sound_cache_sample) hs_sound_cache_sample(true);
+        if (hs_sound_replay_report) hs_sound_replay_report();
         s_lastReport = now;
         int playing = 0, sounding = 0;
         for (Voice& v : g_voices) {
@@ -306,6 +491,10 @@ void poll(bool force) {
         hs_log("audio: %d voices playing, %d with an envelope above zero; encoded %u frames/s, %u resets/s (%u frames/s unplayed)",
                playing, sounding, (unsigned)(g_encodedBlocks * 28 / 30), (unsigned)(g_encodedResets / 30),
                (unsigned)(g_unplayed / 30));
+        hs_log("audio: SPU2 rings in use %u KiB (peak %u) of %u KiB; replay store %u sounds, %u KiB, %u kept, %u replayed, %u missed",
+               (unsigned)(g_ringsInUse >> 10), (unsigned)(g_ringsPeak >> 10), (unsigned)((kStoreAt - kSpuBase) >> 10),
+               store_count(), (unsigned)(g_storeLive >> 10), (unsigned)g_storeTakes, (unsigned)g_storePuts,
+               (unsigned)g_storeMisses);
         g_encodedBlocks = g_encodedResets = g_unplayed = 0;
     }
     g_lastPoll = now;
@@ -455,9 +644,10 @@ int hs_audio_open(void) {
     }
     call(HSA_INIT, 64, 16);
     hs_log("audio: IOP memory free %u KiB (largest block %u KiB)", (unsigned)(g_rpc[1] >> 10), (unsigned)(g_rpc[2] >> 10));
-    g_free[0] = {kSpuBase, kSpuEnd - kSpuBase};
+    g_free[0] = {kSpuBase, kStoreAt - kSpuBase};
     g_freeCount = 1;
-    hs_log("audio: SPU2 via hsaudio.irx, %u KiB of sound memory", (unsigned)((kSpuEnd - kSpuBase) >> 10));
+    hs_log("audio: SPU2 via hsaudio.irx, %u KiB of sound memory (%u KiB of it keeps sounds for replay)",
+           (unsigned)((kSpuEnd - kSpuBase) >> 10), (unsigned)(kStoreBytes >> 10));
     g_state = 1;
     self_check();
     return 1;
