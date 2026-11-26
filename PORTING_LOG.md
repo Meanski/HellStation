@@ -1545,5 +1545,8 @@ need 1,614 KiB in one piece and the best free block is 1,566.**
   seek in the compressed archive file; sending `memalign` (Fog's pool blocks, the sound arena,
   38 regions, about 4 MB) through the same placement made it worse: holds of 1.1-1.5 MB and a
   400 KiB largest block at Act 4.
-- **Next:** about 50 KiB more contiguous space at Act 4, or a smaller Tyrael: `D2WINPAL` temp
-  buffer, the sound arena (512 KiB, 235 used), the sprite cache cap, or his frames.
+- **Next:** about 50 KiB more contiguous space at Act 4, or a smaller Tyrael. Not the sound
+  arena: it showed 235 of 512 KiB used at one report but its peak is 494, so shrinking it only
+  sends samples back to the heap. What would help is whatever long-lived block sits directly
+  above the largest free block (the heap map shows only sizes, not owners): freeing or
+  shrinking that one grows the hole. Or Tyrael's frames.
