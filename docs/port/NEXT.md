@@ -27,9 +27,15 @@ out of heap in the Cold Plains, and Fog halts on the crash screen (PORTING_LOG, 
 every time (it ran out going from Act 2 to Act 3): each act change frees the old act, the tile
 cache and every act's tile libraries, and the sprite cache, and the heap sets its largest free
 block aside for the new act's big sprite files; the act-change loading screen loads 2 frames
-(130 KiB) not 651 KiB; the automap image loads only while the automap is open. Act 4's town
-(Tyrael: two sprite files of 789 and 825 KiB) still fails, later, with 22.7 of 24.9 MB in use:
-it is at the retail heap's limit. **The profile of a slow fight overturned the earlier story**:
+(130 KiB) not 651 KiB; the automap image loads only while the automap is open; the act palette is
+read in order into its tables (no 433 KiB temporary); a fresh 2-3 MB hold each act change. Act 4's
+town (Tyrael: two sprite files of 789 and 825 KiB, already one direction each) now loads, then
+the heap runs out a moment later (a 138 KiB request, 1.5 MB free, largest piece 135 KiB): it is at
+the retail heap's limit, and what is left costs speed or looks (PORTING_LOG, "Act 4's town loads;
+it runs out a moment later", has the list and prices; the owner decides). The next real speed
+lever the profile points at: ground tiles are 52% of a normal frame (`D2GFX_DrawTileAdvanced`
+and `DrawTileSimple`, a table lookup per pixel); not worth tuning without cycle counts from the
+console (the emulator counts instructions, not the EE's 16 KB data cache). **The profile of a slow fight overturned the earlier story**:
 drawing is a small part, about half of the time nothing runs in the game's code (the main thread
 waits for workers), decode + file reads + IOP copies are about a tenth; "decoded again and again"
 is at best a third of it. The frame report now says where the main thread blocks. The emulator's
