@@ -169,6 +169,53 @@ size_t taken() { return pool_size() - largest_free(); }  // all but the biggest 
 
 void* g_caller;  // who called the allocator last (for the failure log)
 extern "C" int hs_fog_owner(const void* payload, char* out, size_t n) __attribute__((weak));
+
+// A check of the heap's own bookkeeping, for an act change (the moment the
+// placement rules and the held block do their carving): every block's size is
+// a multiple of 16 and at least the minimum, the walk ends exactly at the top
+// sentinel, each block's "previous is free" flag matches the block below it,
+// no two free blocks touch, a free block's successor points back at it, and the
+// free lists hold exactly the free blocks found. Built with interrupts off,
+// logged after.
+void heap_check(const char* when) {
+    char what[160] = "";
+    unsigned used = 0, freeN = 0, listed = 0;
+    size_t freeBytes = 0, listedBytes = 0;
+    {
+        Locked l;
+        Block* prev = nullptr;
+        Block* b = (Block*)(g_base + kHdr);
+        while (b != g_sentinel && !what[0]) {
+            size_t sz = b->size();
+            if (sz < kMinBlock || (sz & 15)) { snprintf(what, sizeof what, "block @%06x has size %u", (unsigned)((char*)b - g_base), (unsigned)sz); break; }
+            Block* n = b->next();
+            if ((char*)n > (char*)g_sentinel) { snprintf(what, sizeof what, "block @%06x runs past the top", (unsigned)((char*)b - g_base)); break; }
+            if (prev && prev->isFree() != !!(b->sizeFlags & kPrevFree)) { snprintf(what, sizeof what, "block @%06x: previous-free flag wrong", (unsigned)((char*)b - g_base)); break; }
+            if (prev && prev->isFree() && b->isFree()) { snprintf(what, sizeof what, "free blocks touch at @%06x", (unsigned)((char*)b - g_base)); break; }
+            if (b->isFree()) {
+                freeN++, freeBytes += sz;
+                if (n != g_sentinel && n->prevPhys != b) { snprintf(what, sizeof what, "block @%06x: successor's back pointer wrong", (unsigned)((char*)b - g_base)); break; }
+            } else used++;
+            prev = b;
+            b = n;
+        }
+        if (!what[0] && b != g_sentinel) snprintf(what, sizeof what, "the walk missed the sentinel");
+        if (!what[0]) {
+            for (unsigned fl = 0; fl < kFlCount; fl++)
+                for (unsigned sl = 0; sl < kSlCount; sl++)
+                    for (Block* f = g_heads[fl][sl]; f; f = f->nextFree) {
+                        if (!f->isFree()) { snprintf(what, sizeof what, "a used block is on a free list"); fl = kFlCount; break; }
+                        listed++, listedBytes += f->size();
+                    }
+            if (!what[0] && (listed != freeN || listedBytes != freeBytes))
+                snprintf(what, sizeof what, "free lists hold %u blocks (%u KiB), the walk found %u (%u KiB)", listed,
+                         (unsigned)(listedBytes >> 10), freeN, (unsigned)(freeBytes >> 10));
+        }
+    }
+    if (what[0]) hs_log("heap check (%s): CORRUPT: %s", when, what);
+    else hs_log("heap check (%s): ok, %u used and %u free blocks, %u KiB free", when, used, freeN, (unsigned)(freeBytes >> 10));
+}
+
 // What bounds a free gap (or a held block): the six used blocks below it and
 // three above, with Fog's owner tag where there is one. target null: the largest
 // free block. Built with interrupts off, logged after.
@@ -608,6 +655,7 @@ extern "C" // Set aside n bytes at the top of the heap for up to ms milliseconds
 // Up to n bytes: the largest free block, if smaller, is held whole. Quietly:
 // not finding n isn't a failure.
 extern "C" void hs_heap_hold_big(size_t n, uint32_t ms) {
+    heap_check("at an act change");
     if (g_hold) return;
     size_t got;
     {
