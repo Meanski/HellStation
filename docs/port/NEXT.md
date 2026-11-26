@@ -22,6 +22,19 @@ PORTING_LOG, "ready for a console"; `tools/port/mcread.py` reads files off a car
 Then the all-acts sweep: no alignment reports, a sprite-cache use-after-free (guarded), the PS2
 out of heap in the Cold Plains, and Fog halts on the crash screen (PORTING_LOG, "the all-acts sweep").
 
+**2026-11-27: memory across acts, and what slow fights really are.** (PORTING_LOG, the three
+2026-11-26/27 entries.) Waypointing town to town on the retail heap now gets through Acts 1-3
+every time (it ran out going from Act 2 to Act 3): each act change frees the old act, the tile
+cache and every act's tile libraries, and the sprite cache, and the heap sets its largest free
+block aside for the new act's big sprite files; the act-change loading screen loads 2 frames
+(130 KiB) not 651 KiB; the automap image loads only while the automap is open. Act 4's town
+(Tyrael: two sprite files of 789 and 825 KiB) still fails, later, with 22.7 of 24.9 MB in use:
+it is at the retail heap's limit. **The profile of a slow fight overturned the earlier story**:
+drawing is a small part, about half of the time nothing runs in the game's code (the main thread
+waits for workers), decode + file reads + IOP copies are about a tenth; "decoded again and again"
+is at best a third of it. The frame report now says where the main thread blocks. The emulator's
+timing only ranks changes, so **the console decides** what to optimise next.
+
 Open, in order:
 1. **Before the console arrives** (hardware.md, "To do before it arrives"): `run-ps2link.sh`
    is written (untested); `host:` deletes over ps2link; the all-acts sweep
