@@ -1494,7 +1494,15 @@ route gets one act further, into Lut Gholein, and runs out there with the heap s
   (`SpriteCache.cpp:873`) that malloc couldn't place. Fog then fell back to its pools, whose
   1 KiB-and-up classes grow in 512 KiB regions, and halted when that failed too. The heap is
   full, not just fragmented.
-- **Lead for next:** Act 1's map pieces (`BorderCliffs.ds1`, `BorderMiddle.ds1`,
-  `BorderBorder.ds1`, from `Preset.cpp:768`, 554 KiB in 30 blocks) were still loaded in Lut
-  Gholein. If the server keeps every act visited, memory grows with each act; check what
-  D2Game frees on an act change.
+- **Acts kept by the server: not the problem.** Act 1's map pieces (`BorderCliffs.ds1` and
+  others, 554 KiB from `Preset.cpp:768`) were still loaded in Lut Gholein, and the inline
+  server does keep every act visited (D2Game builds one on first entry, `InitDrlgAct`, and
+  frees them only in `GAME_DestroyGame`; the client frees its last act in `CLIENT_AllocAct`).
+  Measured with a wrap on D2Common's `AllocAct`/`FreeAct` logging heap in use (removed after):
+  server builds Act 1 +90 KiB, client Act 1 +17, server Act 2 +160; the client freeing Act 1
+  gave back 24 KiB. Acts cost tens to a couple of hundred KiB, so freeing the server's
+  (which would respawn monsters and lose items on the ground) isn't worth it. The 6 MB between
+  town and Lut Gholein are the caches and art: sprite cache 2 MB, tile LRU 2 MB, UI images
+  ~1.5 MB (`ARCHIVE.CPP:83`), data and string tables. The server's game pool can't be told
+  apart by Fog manager: it passes no pool (`pGame->pMemoryPool = 0`), so it lands in the
+  global one.

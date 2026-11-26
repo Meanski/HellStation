@@ -29,7 +29,8 @@ Open, in order:
    sprite-cache guard fire where the use-after-free crashed and to reach acts 3-5, the stash,
    trading, other classes; **memory across acts**: the all-acts route on the PS2 now gets
    to Lut Gholein and runs out there with the heap full (PORTING_LOG, "the act-change loading
-   screen"); first check whether Act 1's level data is kept after the act change; optionally
+   screen"; acts kept by the server cost only 90-160 KiB each, so the room is in the caches,
+   UI art and tables); optionally
    a `mass:` (USB) data path.
 2. **On the console**: the first-boot checklist in hardware.md (CPU check, address errors,
    sound, speed, memory), then the controller by hand.
