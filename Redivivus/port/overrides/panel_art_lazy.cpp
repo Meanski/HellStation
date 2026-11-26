@@ -16,11 +16,15 @@
 //   mercenary inventory     gpInvMercBodyImage (Inv, static)                  138 KiB
 //   party screen            Party::pMenu_party                                138 KiB
 //   waypoint list           WaypointWayGateBackGround (Waypoint, static)      138 KiB
+//   automap                  Automap::pAutoMapDC6[0]                           276 KiB
 //   other acts' automap     Automap::pAutoMapDC6[1..3]                        388 KiB
 //
-// The automap's tileset 0 draws every act's floors and walls and stays; sets
-// 1-3 draw the "extras" of one act each (the current level's fSaved), so only
-// the current act's is kept, whether or not the automap is open.
+// The automap's tileset 0 draws every act's floors and walls, and is read only
+// by AUTOMAP_Draw (Draw.cpp, when the Automap flag is set), so it is resident
+// while the automap is on screen (276 KiB, 2026-11-26: it sat directly above the
+// largest free block at every act change). Sets 1-3 draw the "extras" of one
+// act each (the current level's fSaved), so only the current act's is kept,
+// whether or not the automap is open.
 //
 // An image is reloaded only when this file freed it and its slot is still
 // empty, so the game's own loads and frees (entering and leaving a game,
@@ -147,6 +151,9 @@ Art g_art[] = {
      [] { return hs_LoadOverlay((char*)"Menu\\party"); }, false, 0},
     {"waypoint list", HS_SLOT(hs_WaypointBack), [] { return flag(kWaypointMenu); },
      [] { return load_path("%s\\ui\\menu\\waygatebackground", "DATA\\GLOBAL"); }, false, 0},
+    // Tileset 0 draws the floors, walls and objects of every act, but only from
+    // AUTOMAP_Draw, which DRAW_UI calls when the Automap flag is set.
+    {"automap", HS_SLOT(hs_AutomapDC6[0]), [] { return flag(kAutomap); }, [] { return load_automap(0); }, false, 0},
     {"automap act 2", HS_SLOT(hs_AutomapDC6[1]), [] { return automap_set() == 1; }, [] { return load_automap(1); }, false, 0},
     {"automap act 4", HS_SLOT(hs_AutomapDC6[2]), [] { return automap_set() == 2; }, [] { return load_automap(2); }, false, 0},
     {"automap act 5", HS_SLOT(hs_AutomapDC6[3]), [] { return automap_set() == 3; }, [] { return load_automap(3); }, false, 0},
