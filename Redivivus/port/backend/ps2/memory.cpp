@@ -168,8 +168,46 @@ size_t pool_size() { return (size_t)(g_top - g_base); }
 size_t taken() { return pool_size() - largest_free(); }  // all but the biggest hole: fragmentation shows here
 
 void* g_caller;  // who called the allocator last (for the failure log)
+extern "C" int hs_fog_owner(const void* payload, char* out, size_t n) __attribute__((weak));
+// What bounds a free gap (or a held block): the six used blocks below it and
+// three above, with Fog's owner tag where there is one. target null: the largest
+// free block. Built with interrupts off, logged after.
+void gap_report(Block* target, const char* why) {
+    static char text[700];
+    int len = 0;
+    {
+        Locked l;
+        if (!target) {
+            for (Block* b = (Block*)(g_base + kHdr); b != g_sentinel; b = b->next())
+                if (b->isFree() && (!target || b->size() > target->size())) target = b;
+        }
+        Block* ring[6] = {};
+        unsigned seen = 0;
+        for (Block* b = (Block*)(g_base + kHdr); b != g_sentinel; b = b->next()) {
+            if (b == target) break;
+            if (!b->isFree()) ring[seen++ % 6] = b;
+        }
+        auto one = [&](Block* b) {
+            char who[48] = "not Fog's";
+            if (hs_fog_owner) hs_fog_owner(b->payload(), who, sizeof who);
+            len += snprintf(text + len, sizeof text - len, " %uK %s,", (unsigned)(b->size() >> 10), who);
+        };
+        len += snprintf(text + len, sizeof text - len, "gap (%s) @%06x %u KiB%s; below:", why,
+                        target ? (unsigned)((char*)target - g_base) : 0u, target ? (unsigned)(target->size() >> 10) : 0u,
+                        target && target->isFree() ? " free" : " held");
+        for (unsigned i = seen > 6 ? seen - 6 : 0; i < seen; i++) one(ring[i % 6]);
+        len += snprintf(text + len, sizeof text - len, " above:");
+        Block* a = target ? target->next() : nullptr;
+        for (int i = 0; a && a != g_sentinel && i < 3; i++, a = a->next()) {
+            if (a->isFree()) len += snprintf(text + len, sizeof text - len, " free %uK,", (unsigned)(a->size() >> 10));
+            else one(a);
+        }
+    }
+    hs_log("heap: %s", text);
+}
 
 extern "C" void hs_mem_report_owners(void) __attribute__((weak));  // overrides/fog_exact_alloc.cpp
+extern "C" int hs_fog_owner(const void* payload, char* out, size_t n) __attribute__((weak));
 void out_of_memory(const char* who, size_t n) {
     // Every failure up to 20, then every 100th: a caller that retries shows up.
     static unsigned s_count;
@@ -184,6 +222,7 @@ void out_of_memory(const char* who, size_t n) {
            s_count, who, (unsigned)(n >> 10), g_caller, (unsigned)(used >> 10), (unsigned)((pool_size() - used) >> 10),
            (unsigned)(largest >> 10), (unsigned)(pool_size() >> 10));
     if (s_count == 1 && hs_mem_report_owners) hs_mem_report_owners();  // who holds the heap
+    if (s_count == 1) gap_report(nullptr, "largest free at the failure");
     if (s_count == 1) {
         // The heap's map, bottom to top: free runs of 64 KiB and up, and how
         // much is used between them (in how many blocks, the biggest). Built
@@ -194,17 +233,29 @@ void out_of_memory(const char* who, size_t n) {
             Locked l;
             size_t usedRun = 0, usedBig = 0;
             unsigned usedCount = 0;
-            for (Block* b = (Block*)(g_base + kHdr); b != g_sentinel && len < (int)sizeof map - 80; b = b->next()) {
+            Block* lastUsed = nullptr;
+            for (Block* b = (Block*)(g_base + kHdr); b != g_sentinel && len < (int)sizeof map - 160; b = b->next()) {
                 if (b->isFree() && b->size() >= (64u << 10)) {
                     len += snprintf(map + len, sizeof map - len, " [%u KiB in %u, max %u] FREE@%06x %u KiB\n",
                                     (unsigned)(usedRun >> 10), usedCount, (unsigned)(usedBig >> 10),
                                     (unsigned)((char*)b - g_base), (unsigned)(b->size() >> 10));
+                    if (b->size() >= (512u << 10) && hs_fog_owner) {  // a gap that matters: who is on either side
+                        Block* above = b->next();
+                        char lo[48] = "?", hi[48] = "?";
+                        if (lastUsed) { if (!hs_fog_owner(lastUsed->payload(), lo, sizeof lo)) snprintf(lo, sizeof lo, "not Fog's"); }
+                        if (above != g_sentinel && !above->isFree())
+                            if (!hs_fog_owner(above->payload(), hi, sizeof hi)) snprintf(hi, sizeof hi, "not Fog's");
+                        len += snprintf(map + len, sizeof map - len, "   below: %u KiB %s; above: %u KiB %s\n",
+                                        lastUsed ? (unsigned)(lastUsed->size() >> 10) : 0u, lo,
+                                        (unsigned)(above->size() >> 10), hi);
+                    }
                     usedRun = usedBig = 0;
                     usedCount = 0;
                 } else if (!b->isFree()) {
                     usedRun += b->size();
                     usedCount++;
                     if (b->size() > usedBig) usedBig = b->size();
+                    lastUsed = b;
                 }
             }
             snprintf(map + len, sizeof map - len, " [%u KiB in %u, max %u] top\n", (unsigned)(usedRun >> 10), usedCount,
@@ -301,13 +352,16 @@ void* carve_top(Block* b, size_t bs) {
 // up, and given back for the first request of kHoldRelease or more (which then
 // lands in it), for any request that would fail without it, or when its time
 // runs out.
-constexpr size_t kHoldRelease = 512u << 10;
+constexpr size_t kHoldRelease = 700u << 10;  // above Fog's 512 KiB pool blocks, below Tyrael's 789 KiB
+constexpr uint32_t kHoldMs = 90000;           // an act's load is slow under emulation
 void* g_hold;
 uint32_t g_holdUntil;
 void heap_free(void* p);
+// Why it ended, for the log: 1 a big request, 2 a request that would fail, 3 time.
 void release_hold(size_t n, bool failed = false) {
     if (!g_hold) return;
-    if (!failed && n < kHoldRelease && (int32_t)(hs_ticks_ms() - g_holdUntil) < 0) return;
+    bool big = n >= kHoldRelease, late = (int32_t)(hs_ticks_ms() - g_holdUntil) >= 0;
+    if (!failed && !big && !late) return;
     void* h;
     {
         Locked l;
@@ -315,6 +369,31 @@ void release_hold(size_t n, bool failed = false) {
         g_hold = nullptr;
     }
     heap_free(h);
+    hs_log("heap: the held block given back: %s (request %u KiB)", failed ? "a request would have failed" : big ? "a big request" : "time ran out",
+           (unsigned)(n >> 10));
+}
+
+// n bytes from the low end of the held block; the rest stays the hold. Null when
+// the block would be left too small to matter.
+void* hold_take(size_t n) {
+    static unsigned s_taken;
+    void* out = nullptr;
+    size_t bs = block_size(n), left = 0;
+    {
+        Locked l;
+        if (!g_hold) return nullptr;
+        Block* b = from_payload(g_hold);
+        size_t total = b->size();
+        if (total < bs + kBig) return nullptr;
+        Block* r = (Block*)((char*)b + bs);
+        r->sizeFlags = (uint32_t)(total - bs);  // used, and so is the block below it
+        b->sizeFlags = (uint32_t)bs | (b->sizeFlags & kPrevFree);
+        g_hold = r->payload();
+        out = b->payload();
+        left = total - bs;
+    }
+    if (++s_taken <= 12) hs_log("heap: %u KiB served from the held block (%u KiB left held)", (unsigned)(n >> 10), (unsigned)(left >> 10));
+    return out;
 }
 
 void* heap_alloc(size_t n) {
@@ -338,7 +417,12 @@ void* heap_alloc(size_t n) {
             return b->payload();
         }
     }
-    if (g_hold) {  // the held block gives way rather than let a load fail
+    if (g_hold) {
+        // A request that fits nowhere else is served from inside the held block
+        // (at its low end), which stays held for the big loads: releasing it at
+        // the first such request, the loading palette's 433 KiB, let ordinary
+        // loads cut the whole block up (PORTING_LOG, 2026-11-27).
+        if (void* p = hold_take(n)) return p;
         release_hold(n, true);
         return heap_alloc(n);
     }
@@ -536,9 +620,10 @@ extern "C" void hs_heap_hold_big(size_t n, uint32_t ms) {
         Block* b = find_highest(got);
         if (!b) return;
         g_hold = carve_top(b, got);
-        g_holdUntil = hs_ticks_ms() + ms;
+        g_holdUntil = hs_ticks_ms() + (ms > kHoldMs ? ms : kHoldMs);
     }
     hs_log("heap: %u KiB held for the act's big loads", (unsigned)(got >> 10));
+    gap_report(from_payload(g_hold), "the held block");
 }
 
 void hs_mem_query(hs_mem_info* out) {

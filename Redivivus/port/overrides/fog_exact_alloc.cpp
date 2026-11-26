@@ -358,6 +358,20 @@ size_t pool_slot_size(D2PoolManagerStrc* m, void* p) {
 D2PoolManagerStrc* server_manager(D2PoolManagerStrc* m) { return Fog::Memory::gpServerMemHeap ? m : nullptr; }
 }  // namespace
 
+// Who asked for the heap block whose payload starts at p, if it's one of ours
+// (a Hdr with its check word; sites are indexes into g_sites). For the heap map
+// the PS2 heap prints at its first failure (backend/ps2/memory.cpp).
+extern "C" int hs_fog_owner(const void* payload, char* out, size_t n) {
+    const Hdr* h = (const Hdr*)payload;
+    if (g_on != 1 || h->check != check_of(const_cast<Hdr*>(h))) return 0;
+    const Site& st = g_sites[h->site];
+    const char* f = st.file ? st.file : "?";
+    for (const char* c = f; *c; c++)
+        if (*c == '/' || *c == '\\') f = c + 1;
+    snprintf(out, n, "%s:%d", f, (int)st.line);
+    return 1;
+}
+
 // Arm the free watch (forgetting what it saw), or disarm it.
 extern "C" void hs_fog_watch_frees(int on) {
     g_watching = on;
