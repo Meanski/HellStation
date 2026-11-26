@@ -20,7 +20,7 @@ def send(*steps):
     subprocess.run([ROOT + "/tools/port/live.sh", "--build", B, *steps], check=True, stdout=subprocess.DEVNULL)
     t = time.time()
     while log().count("live input:") <= n and time.time() - t < 120: time.sleep(0.5)
-def where(delay=5, timeout=150):
+def where(delay=5, timeout=300):  # act loads can take minutes
     n = log().count("where: player"); send(f"+{delay} where"); t = time.time()
     while log().count("where: player") <= n:
         if time.time() - t > timeout: sys.exit("where: no answer (game stalled?)")
