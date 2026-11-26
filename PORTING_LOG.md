@@ -1438,3 +1438,63 @@ the crash screen.**
 - **The Linux UBSan build no longer links**: ld is killed (signal 9) even with
   `--no-keep-memory --reduce-memory-overheads -S`; Docker has 2.9 GB available with the owner's
   other containers up, and swap is full. Its `d2` is a 0-byte file until a link succeeds.
+
+## 2026-11-26: a sprite cache arena: less fragmentation, not faster; off
+
+**In short: walling the sprite cache into its own 2.5 MB region cut a fight's unusable free
+heap from 1,433 to 317 KiB but didn't stop fights dropping to 3 FPS, and on the all-acts route
+the reservation was the memory that ran out. Off by default (`HS_SPRITE_ARENA_KIB`). The act
+change's out-of-memory is a 651 KiB loading-screen image, loaded while the old act is still
+in memory.**
+
+- **What went in the arena** (`overrides/fog_exact_alloc.cpp`, the sound arena made reusable):
+  decoded frames (`Codec.cpp:0x561`, peak 2,185 KiB in the baseline fight), the compressed sprite
+  files read for decoding (`SpriteCache.cpp:0x3da`, peak 933-1,468 KiB, a site not counted
+  before) and the cache's frame tables and entries (`0x517`, `0x96d`). First fit with
+  coalescing, 1,024 spans; full, blocks go to the heap. The memory report prints each arena's
+  use, largest free piece and blocks sent to the heap.
+- **Black Marsh, retail cap, the owner's Sorceress, `drive.py wp` + `hunt 14`, one run each**
+  (fight speed varies run to run):
+
+  | | Without | 2.5 MB arena |
+  |-|-|-|
+  | Frame avg at frames 2250 / 2500 / 2750 | 105 / 152 / 141 ms | 345 / 800 / 426 ms |
+  | Heap taken - in use, last report | 1,433 KiB | 317 KiB |
+  | Heap in use, last report | 22,953 KiB | 23,918 KiB |
+  | Arena, last report | - | 1,702 of 2,560 KiB used, largest free 431 KiB, 193 blocks sent to the heap |
+
+  Both runs fall to a few FPS once the fight is busy: the cache thrashing (the IOP copy served
+  7,208 and 15,077 hits), not the heap. The arena fragments too.
+- **All-acts route with the arena:** out of memory again, now on the change to Act 2:
+  `malloc(651 KiB)` failed with 552 KiB free in all (24,313 KiB in use) while the arena held
+  708 KiB unused. The halt's stack: `AllocAct` -> `Draw_UI_LoadGame` -> `LoadingsScreen` ->
+  `IMAGE_LoadDC6Ex` (`DATA\GLOBAL\UI\Loading\Loadingscreen`) -> Fog halt (Memory.cpp line 904).
+  The loading screen is loaded whole at the moment memory is fullest. Without the arena, the same route
+  failed a step earlier the day before (arriving in the Cold Plains, a 512 KiB block, 289 KiB free).
+
+## 2026-11-26: the act-change loading screen in 130 KiB, not 651
+
+**In short: the act-change loading screen (`Loadingscreen.dc6`, 10 frames of ~65 KiB) was loaded
+whole while the old act was still in memory, and that 651 KiB was what ran the all-acts route
+out of heap. On a 32 MB target it now loads 2 frames (130 KiB) straight from the archive; the
+route gets one act further, into Lut Gholein, and runs out there with the heap simply full.**
+
+- `overrides/loading_screen_trim.cpp`, called from the `D2FILE_AllocAndLoadD2File` wrapper:
+  reads the DC6 header and frame offsets, then only the kept frames (evenly spaced, first and
+  last always), into one block from `AllocClientMemory` as the game's own load does; the game's
+  `CELCMP_FixupPointersAndPrepare` takes it as any DC6, `DC6_FreeAndDelete` frees it.
+  `Draw_UI_LoadGame` shows frame N on its Nth draw clamped to the file's last frame, so the
+  animation just reaches its end sooner. Budget `HS_LOADING_SCREEN_KIB` (128). Logged:
+  `loading screen: 2 of 10 frames kept, 130 KiB instead of 650 KiB`.
+- **All-acts route, PS2, retail cap:** before, out of memory on the change to Act 2 (the
+  loading screen's 651 KiB). Now Act 1 town, Cold Plains, the change to Act 2, then out of
+  memory in Lut Gholein, twice: 24,782 / 24,724 KiB in use, 81 / 139 KiB free.
+- **The 512 KiB requests in these halts are a symptom.** A log of every block over 256 bytes
+  that the exact-size allocator turned down found one: a 44 KiB sprite block
+  (`SpriteCache.cpp:873`) that malloc couldn't place. Fog then fell back to its pools, whose
+  1 KiB-and-up classes grow in 512 KiB regions, and halted when that failed too. The heap is
+  full, not just fragmented.
+- **Lead for next:** Act 1's map pieces (`BorderCliffs.ds1`, `BorderMiddle.ds1`,
+  `BorderBorder.ds1`, from `Preset.cpp:768`, 554 KiB in 30 blocks) were still loaded in Lut
+  Gholein. If the server keeps every act visited, memory grows with each act; check what
+  D2Game frees on an act change.

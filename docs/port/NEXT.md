@@ -27,8 +27,10 @@ Open, in order:
    is written (untested); `host:` deletes over ps2link; the all-acts sweep
    (`ACTS=1 tools/port/sanitize-sweep.sh 3`) once the Linux UBSan build links again, to see the
    sprite-cache guard fire where the use-after-free crashed and to reach acts 3-5, the stash,
-   trading, other classes; the PS2 heap failure in the Cold Plains (PORTING_LOG, "the all-acts
-   sweep"); optionally a `mass:` (USB) data path.
+   trading, other classes; **memory across acts**: the all-acts route on the PS2 now gets
+   to Lut Gholein and runs out there with the heap full (PORTING_LOG, "the act-change loading
+   screen"); first check whether Act 1's level data is kept after the act change; optionally
+   a `mass:` (USB) data path.
 2. **On the console**: the first-boot checklist in hardware.md (CPU check, address errors,
    sound, speed, memory), then the controller by hand.
 3. **Controller, left for a real pad**: the owner's four decisions (controller.md, "For the
