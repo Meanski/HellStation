@@ -69,7 +69,14 @@ void __stdcall GFX_InitCelDataCache(D2PoolManagerStrc* pMemory, uint32_t dwCache
     }
     hs_orig_GFX_InitCelDataCache(pMemory, dwCacheBytes, dwUnitCacheBytes, dwAvailMemOverride);
 }
+}  // namespace D2CMP::SRC::SpriteCache
+// What the game first asked of GFX_InitLRUCache, for setting the tile cache up
+// again after an act change empties it (overrides/act_change_flush.cpp).
+D2PoolManagerStrc* hs_tile_lru_pool;
+uint32_t hs_tile_lru_bytes;
+namespace D2CMP::SRC::SpriteCache {
 void __stdcall GFX_InitLRUCache(D2PoolManagerStrc* pMemory, uint32_t dwBytes) {
+    if (!hs_tile_lru_bytes) hs_tile_lru_pool = pMemory, hs_tile_lru_bytes = dwBytes;
 #if defined(HS_GAME_CACHES_UNCAPPED)  // debugging only: the game's own sizes (needs Extended RAM)
     if (false) {
 #else

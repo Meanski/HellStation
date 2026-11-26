@@ -80,6 +80,8 @@ set(HS_PORT_OVERRIDES
     "D2Lang|_ZN6D2Lang7Unicode6UNISYS24UNICODE_FormatWideStringEiPtS2_z"
     "D2CMP|_ZN5D2CMP7Pallete22PALETTE_GetItemPaletteEii"
     "D2CMP|_ZN5D2CMP3SRC7GfxHash26GFXHASH_CalcDirectionIndexEP13D2GfxDataStrcPjP23D2CelFileCacheEntryStrc"
+    # The sprite cache's control block, for emptying it at an act change (overrides/act_change_flush.cpp).
+    "D2CMP|-|_ZL24D2GfxMemoryStrc_0089db60=hs_D2CMP_GfxMemory"
     "Storm|-|_ZN5Storm6Source4SMemL29SMemCalculateAllocationLayoutEjPiS2_S2_S2_=hs_Storm_SMemCalculateAllocationLayout,_ZL11DebugMemory=hs_Storm_DebugMemory,_ZL13ProtectMemory=hs_Storm_ProtectMemory"
     "D2CMP|_ZN5D2CMP3SRC8LRUCache15LRUCACHE_UnlinkEP18D2LRUCacheNodeStrcP14D2LRUCacheStrc|_ZN5D2CMP3SRC8LRUCacheL18LRUCACHE_PopOldestEP14D2LRUCacheStrc=hs_D2CMP_LRUCACHE_PopOldest"
     "Storm|-|_ZN5Storm6Source5SFileL21SFILE_SearchHashTableEP13D2ArchiveStrcscPc=hs_Storm_SFILE_SearchHashTable,_ZN5Storm6Source5SFileL10SFILE_HashEiPc=hs_Storm_SFILE_Hash"
@@ -109,6 +111,7 @@ set(HS_PORT_WRAPS
     "D2CMP|Source/D2CMP/SRC/SpriteCache.cpp|_ZN5D2CMP3SRC11SpriteCache20GFX_InitCelDataCacheEP17D2PoolManagerStrcjjj"
     "D2CMP|Source/D2CMP/SRC/SpriteCache.cpp|_ZN5D2CMP3SRC11SpriteCache16GFX_InitLRUCacheEP17D2PoolManagerStrcj"
     "D2CMP|Source/D2CMP/SRC/SpriteCache.cpp|_ZN5D2CMP3SRC11SpriteCache27SPRITECACHE_GetOrLoadSpriteEP13D2GfxDataStrcii"
+    "D2Client|Source/D2Client/GAME/Game/Game.cpp|_ZN8D2Client4GAME4Game15CLIENT_AllocActEhiij"
     "D2CMP|Source/D2CMP/SRC/Codec.cpp|_ZN5D2CMP3SRC5Codec25CODEC_DecompressAllFramesEPjP17D2PoolManagerStrciPhP20D2CelDecodeStateStrciiS2_Pc"
     "Fog|Source/Fog/Memory.cpp|_ZN3Fog6Memory5AllocEP17D2PoolManagerStrcjPci"
     "Fog|Source/Fog/Memory.cpp|_ZN3Fog6Memory17AllocClientMemoryEjPcii"

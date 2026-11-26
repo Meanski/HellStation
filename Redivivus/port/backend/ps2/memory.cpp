@@ -25,6 +25,7 @@
 #include <reent.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include "Redivivus/port/platform.h"
 
@@ -183,6 +184,40 @@ void out_of_memory(const char* who, size_t n) {
            s_count, who, (unsigned)(n >> 10), g_caller, (unsigned)(used >> 10), (unsigned)((pool_size() - used) >> 10),
            (unsigned)(largest >> 10), (unsigned)(pool_size() >> 10));
     if (s_count == 1 && hs_mem_report_owners) hs_mem_report_owners();  // who holds the heap
+    if (s_count == 1) {
+        // The heap's map, bottom to top: free runs of 64 KiB and up, and how
+        // much is used between them (in how many blocks, the biggest). Built
+        // with interrupts off, logged after.
+        static char map[1600];
+        int len = 0;
+        {
+            Locked l;
+            size_t usedRun = 0, usedBig = 0;
+            unsigned usedCount = 0;
+            for (Block* b = (Block*)(g_base + kHdr); b != g_sentinel && len < (int)sizeof map - 80; b = b->next()) {
+                if (b->isFree() && b->size() >= (64u << 10)) {
+                    len += snprintf(map + len, sizeof map - len, " [%u KiB in %u, max %u] FREE@%06x %u KiB\n",
+                                    (unsigned)(usedRun >> 10), usedCount, (unsigned)(usedBig >> 10),
+                                    (unsigned)((char*)b - g_base), (unsigned)(b->size() >> 10));
+                    usedRun = usedBig = 0;
+                    usedCount = 0;
+                } else if (!b->isFree()) {
+                    usedRun += b->size();
+                    usedCount++;
+                    if (b->size() > usedBig) usedBig = b->size();
+                }
+            }
+            snprintf(map + len, sizeof map - len, " [%u KiB in %u, max %u] top\n", (unsigned)(usedRun >> 10), usedCount,
+                     (unsigned)(usedBig >> 10));
+        }
+        for (char* line = map; *line;) {
+            char* end = strchr(line, '\n');
+            if (end) *end = 0;
+            hs_log("heap map:%s", line);
+            if (!end) break;
+            line = end + 1;
+        }
+    }
 }
 
 // Give the tail of used block b past bs bytes back, merging it with a free
@@ -213,16 +248,99 @@ void take(Block* b) {
     if (g_used > g_peak) g_peak = g_used;
 }
 
+// Big blocks from the top, small ones from the bottom. A request of kBig or
+// more takes the highest free block that fits and is carved from that block's
+// top end; smaller ones take the low end of whatever block find() gives (trim
+// hands back the tail). Small churn then stays out of the space big files need:
+// after an act change emptied the caches, Act 4's town (Tyrael's sprites, two
+// files of 789 and 825 KiB) found 3.9 MB free but no piece over 637 KiB
+// (PORTING_LOG, 2026-11-26).
+constexpr size_t kBig = 256u << 10;
+Block* find_highest(size_t s) {
+    unsigned fl0, sl0;
+    mapping(s, fl0, sl0);
+    Block* best = nullptr;
+    for (unsigned fl = fl0; fl < kFlCount; fl++) {
+        if (!(g_flMap & (1u << fl))) continue;
+        for (unsigned sl = fl == fl0 ? sl0 : 0; sl < kSlCount; sl++)
+            for (Block* b = g_heads[fl][sl]; b; b = b->nextFree)
+                if (b->size() >= s && b > best) best = b;
+    }
+    return best;
+}
+// The lowest free block of kSpan or more that holds s bytes (s < kSpan).
+constexpr size_t kSpan = 64u << 10;
+Block* find_lowest(size_t s) {
+    unsigned fl0, sl0;
+    mapping(kSpan, fl0, sl0);
+    Block* best = nullptr;
+    for (unsigned fl = fl0; fl < kFlCount; fl++) {
+        if (!(g_flMap & (1u << fl))) continue;
+        for (unsigned sl = fl == fl0 ? sl0 : 0; sl < kSlCount; sl++)
+            for (Block* b = g_heads[fl][sl]; b; b = b->nextFree)
+                if (b->size() >= s && b->size() >= kSpan && (!best || b < best)) best = b;
+    }
+    return best;
+}
+// Free block b becomes a free low part and a used top part of bs bytes.
+void* carve_top(Block* b, size_t bs) {
+    take(b);
+    size_t rest = b->size() - bs;
+    if (rest < kMinBlock) return b->payload();
+    Block* nb = (Block*)((char*)b + rest);
+    nb->sizeFlags = (uint32_t)bs | kPrevFree;  // used; the low part below it is free
+    nb->prevPhys = b;
+    b->sizeFlags = (uint32_t)rest | kFree | (b->sizeFlags & kPrevFree);
+    g_used -= rest;
+    insert(b);
+    return nb->payload();
+}
+
+// A block held for an act's big loads (hs_heap_hold_big): set aside right
+// after an act change has emptied the caches, when the heap is least broken
+// up, and given back for the first request of kHoldRelease or more (which then
+// lands in it), for any request that would fail without it, or when its time
+// runs out.
+constexpr size_t kHoldRelease = 512u << 10;
+void* g_hold;
+uint32_t g_holdUntil;
+void heap_free(void* p);
+void release_hold(size_t n, bool failed = false) {
+    if (!g_hold) return;
+    if (!failed && n < kHoldRelease && (int32_t)(hs_ticks_ms() - g_holdUntil) < 0) return;
+    void* h;
+    {
+        Locked l;
+        h = g_hold;
+        g_hold = nullptr;
+    }
+    heap_free(h);
+}
+
 void* heap_alloc(size_t n) {
+    release_hold(n);
     {
         Locked l;
         init();
-        Block* b = n <= pool_size() ? find(block_size(n)) : nullptr;
+        size_t bs = block_size(n);
+        if (n >= kBig && n <= pool_size()) {
+            if (Block* b = find_highest(bs)) return carve_top(b, bs);
+        }
+        Block* b = n <= pool_size() ? find(bs) : nullptr;
+        // A smaller request that would split a big free block splits the
+        // lowest one instead, so small blocks fill from the bottom and don't
+        // pin the big spans above: the Act 4 failure's heap map had 64-250 KiB
+        // gaps parted by two to seven blocks of a few KiB.
+        if (b && b->size() >= kSpan) b = find_lowest(bs);
         if (b) {
             take(b);
-            trim(b, block_size(n));
+            trim(b, bs);
             return b->payload();
         }
+    }
+    if (g_hold) {  // the held block gives way rather than let a load fail
+        release_hold(n, true);
+        return heap_alloc(n);
     }
     out_of_memory("malloc", n);
     return nullptr;
@@ -252,12 +370,21 @@ void heap_free(void* p) {
 void* carve_aligned(Block* b, size_t align, size_t bs);
 void* heap_memalign(size_t align, size_t n) {
     if (align <= 16) return heap_alloc(n);
+    release_hold(n);
     if (align & (align - 1)) return nullptr;
     {
         Locked l;
         init();
+        // No placement rules here: the Win32 regions come through memalign, and
+        // sending them to the top or the lowest big block made the heap worse
+        // (PORTING_LOG, 2026-11-26: holds of 1.1-1.5 MB, not 1.6, and the largest
+        // free piece at Act 4 400 KiB, not 776).
         Block* b = n <= pool_size() ? find(block_size(n) + align + kMinBlock) : nullptr;  // room for a leading gap
         if (b) return carve_aligned(b, align, block_size(n));
+    }
+    if (g_hold) {
+        release_hold(n, true);
+        return heap_memalign(align, n);
     }
     out_of_memory("memalign", n);
     return nullptr;
@@ -392,7 +519,29 @@ extern "C" void hs_vm_release(void* p, size_t size) {
     heap_free(p);
 }
 
-extern "C" void hs_mem_query(hs_mem_info* out) {
+extern "C" // Set aside n bytes at the top of the heap for up to ms milliseconds, for the
+// big loads of an act just changed to (overrides/act_change_flush.cpp).
+// Up to n bytes: the largest free block, if smaller, is held whole. Quietly:
+// not finding n isn't a failure.
+extern "C" void hs_heap_hold_big(size_t n, uint32_t ms) {
+    if (g_hold) return;
+    size_t got;
+    {
+        Locked l;
+        init();
+        size_t largest = largest_free();
+        if (largest < kBig) return;
+        got = block_size(n < largest ? n : largest);
+        if (got > largest + kHdr) got = (largest + kHdr) & ~(size_t)15;  // the block itself
+        Block* b = find_highest(got);
+        if (!b) return;
+        g_hold = carve_top(b, got);
+        g_holdUntil = hs_ticks_ms() + ms;
+    }
+    hs_log("heap: %u KiB held for the act's big loads", (unsigned)(got >> 10));
+}
+
+void hs_mem_query(hs_mem_info* out) {
     {
         Locked l;
         init();
