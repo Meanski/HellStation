@@ -1655,3 +1655,15 @@ What got it this far: no 433 KiB palette temporary, a fresh 2-3 MB hold at every
   and the lock scratch 256 -> 128 KiB (~250 KiB, more sound re-decoding in fights); the tile
   cache 2 -> 1.5 MB (15 FPS in busy towns, NEXT.md); no waypoint travel through Act 4's
   town on the retail heap.
+
+### 2026-11-27 (night): the stall hunt on the profiler build
+
+**In short:** six more town-to-town runs on `build-ps2-osprof` did not reproduce the rare stall.
+The watchdog's "no frame for 4 s" lines in five runs (about 104 each) all come after
+"HellStation stopped: Fog halt", the game being stopped, not a spin. The profiler build's
+heap is 24,687 KiB (176 KiB less than the plain build's), so it runs out in Act 2 or 3 (five
+of six runs, largest free block 116-147 KiB) where the plain build gets through. Run 4 ended
+inside Act 3's load with no report and no failure, most likely the route's time limit under
+the profiler. Two sightings of the stall in about 26 runs remain unexplained; the next
+time it appears on the plain build, its log has no halt and no crash screen, which tells it
+apart from these.
