@@ -76,7 +76,7 @@ Waitable* as_waitable(HANDLE h) {
     }
 }
 
-DWORD wait_objects(DWORD n, const HANDLE* hs, BOOL all, DWORD timeout) {
+DWORD wait_objects_raw(DWORD n, const HANDLE* hs, BOOL all, DWORD timeout) {
     std::vector<Waitable*> ws(n);
     for (DWORD i = 0; i < n; i++) {
         ws[i] = as_waitable(hs[i]);
@@ -118,6 +118,14 @@ DWORD wait_objects(DWORD n, const HANDLE* hs, BOOL all, DWORD timeout) {
             if (!s_dumped) { s_dumped = true; hs_backtrace("long wait"); }
         }
     }
+}
+
+// The main thread's time in a wait is counted (hs_block_stats), whatever the result.
+DWORD wait_objects(DWORD n, const HANDLE* hs, BOOL all, DWORD timeout) {
+    uint32_t t0 = hs_ticks_ms();
+    DWORD r = wait_objects_raw(n, hs, all, timeout);
+    hs_block_note(1, hs_ticks_ms() - t0, 0);
+    return r;
 }
 
 void wake_all() { hs_cond_broadcast(g_cond()); }
@@ -398,7 +406,11 @@ MMRESULT WINAPI timeBeginPeriod(UINT) { return TIMERR_NOERROR; }
 MMRESULT WINAPI timeEndPeriod(UINT) { return TIMERR_NOERROR; }
 BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER* c) { c->QuadPart = (LONGLONG)hs_perf_counter(); return TRUE; }
 BOOL WINAPI QueryPerformanceFrequency(LARGE_INTEGER* f) { f->QuadPart = (LONGLONG)hs_perf_frequency(); return TRUE; }
-void WINAPI Sleep(DWORD ms) { if (ms == 0) hs_yield(); else hs_sleep_ms(ms); }
+void WINAPI Sleep(DWORD ms) {
+    uint32_t t0 = hs_ticks_ms();
+    if (ms == 0) hs_yield(); else hs_sleep_ms(ms);
+    hs_block_note(2, hs_ticks_ms() - t0, 0);
+}
 DWORD WINAPI SleepEx(DWORD ms, BOOL) { Sleep(ms); return 0; }
 BOOL WINAPI SwitchToThread(void) { hs_yield(); return TRUE; }
 

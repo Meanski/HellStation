@@ -128,6 +128,15 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
         uint32_t avg10 = windowStart ? (now - windowStart) * 10 / 250 : 0;  // tenths of a ms
         hs_log("frame %u: avg %u.%u ms, worst gap %u ms, %u frames over 50 ms", (unsigned)g_frameNo,
                (unsigned)(avg10 / 10), (unsigned)(avg10 % 10), (unsigned)worst, (unsigned)slow);
+        hs_block_stats b;
+        hs_block_stats_take(&b);
+        hs_log("  main thread blocked in 250 frames: file reads %u ms (%u reads, %u KiB), waits for other threads %u ms (%u), sleeps %u ms (%u)",
+               (unsigned)b.readMs, (unsigned)b.reads, (unsigned)b.readKiB, (unsigned)b.waitMs, (unsigned)b.waits,
+               (unsigned)b.sleepMs, (unsigned)b.sleeps);
+        hs_log("  file reads by all threads: %u ms (%u reads, %u KiB)", (unsigned)b.allReadMs, (unsigned)b.allReads,
+               (unsigned)b.allReadKiB);
+        hs_log("  waits by all threads: %u ms (%u); sleeps and yields by all threads: %u ms (%u)", (unsigned)b.allWaitMs,
+               (unsigned)b.allWaits, (unsigned)b.allSleepMs, (unsigned)b.allSleeps);
         worst = slow = 0;
         windowStart = now;
     }

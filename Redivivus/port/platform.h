@@ -77,6 +77,18 @@ uint64_t hs_perf_counter(void);       // monotonic high resolution
 uint64_t hs_perf_frequency(void);
 void     hs_sleep_ms(uint32_t ms);
 void     hs_yield(void);
+
+// Where the game's main thread blocks (profiling): the main thread's file reads,
+// waits for other threads (WaitFor*) and sleeps/yields, since the last take.
+// win32/blockstats.cpp; the backends' file reads and the shim's waits report in.
+typedef struct hs_block_stats {
+    uint32_t readMs, reads, readKiB, waitMs, waits, sleepMs, sleeps;
+    uint32_t allReadMs, allReads, allReadKiB;  // the same reads, by every thread
+    uint32_t allWaitMs, allWaits, allSleepMs, allSleeps;  // waits and sleeps, by every thread
+} hs_block_stats;
+void hs_mark_main_thread(void);                         // the calling thread is the game's main thread
+void hs_block_note(int kind, uint32_t ms, uint32_t n);  // kind 0 read (n bytes), 1 wait, 2 sleep; main thread only
+void hs_block_stats_take(hs_block_stats* out);          // and reset
 int64_t  hs_time_now(void);           // seconds since 1970, UTC
 
 // ---- Threads and synchronisation --------------------------------------------

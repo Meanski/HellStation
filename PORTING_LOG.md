@@ -1550,3 +1550,45 @@ need 1,614 KiB in one piece and the best free block is 1,566.**
   sends samples back to the heap. What would help is whatever long-lived block sits directly
   above the largest free block (the heap map shows only sizes, not owners): freeing or
   shrinking that one grows the hole. Or Tyrael's frames.
+
+## 2026-11-27: where a slow fight's time goes (profile), and Act 4 after the hold
+
+**In short: in the Black Marsh hunt's slow stretch (a sorceress teleporting across the map), the
+game spends almost none of its time drawing: it is stopped waiting for sprites and sounds being
+prepared, about half of all time with nothing running in the game's code at all. A bigger sprite
+cache would not fix that. File reads, sprite copies from the IOP and decoding together are
+about a tenth of it; the rest I could not attribute on the emulator.**
+
+- **Profile** (`build-ps2-osprof`, ~998 Hz samples; the same save, `drive.py wp` + `hunt 14`).
+  Normal window (frame 1,250, 40 ms a frame): drawing 67% of all time (ground tiles alone 52%),
+  waiting/sync 9%, sound 7%, memcpy/memset 6%, sprite decode 4%, 4% outside the game's code.
+  Slow windows (frames 2,000 and 2,250, 360-400 ms a frame, ~190 s): **48% of samples outside
+  the game's code** (every thread blocked or sleeping); of the rest, sprite decode and RLE
+  re-encode ~18% of all time, sound (Storm ADPCM decode, Huffman, our SPU2 `encode_block`)
+  ~13%, archive (PKWARE `explode`, `SFILE_Hash`) ~9%, sync ~7%, memcpy ~2%; drawing too small
+  to list. Only the top addresses per window are logged, so the shares are approximate.
+- **The slow stretch is one burst, not steady-state**: frames 1,750-2,750 of 3,500 (the hunt:
+  new monsters and sounds arrive as the sorceress teleports) took ~75% of the whole run's time;
+  at 2,750 it is back to 41 ms. Run-to-run variance is large (frame 2,250 averaged 695, 184 and
+  63 ms in three runs of the same route).
+- **Main thread blocked** (new counters in the frame report, `win32/blockstats.cpp`): in the
+  worst window 83 s of 174 s in `WaitFor*` (about 150 waits a frame), its own file reads zero
+  (the loaders are worker threads), sleeps/yields small. Reads by all threads in a slow window:
+  1.3 s for 8,123 reads, 35 MB; IOP sprite copies 0.5-1.4 s per 250 frames; decodes 3.3 s per
+  250 frames. Those do not add up to the wait. Not found: what the workers are blocked on.
+  (Totals over all threads count every idle worker, so they aren't comparable to wall time.)
+- **So**: "fights drop to 4-8 FPS because sprites are decoded over and over" (NEXT.md) is at
+  best a third of the story. Open, in order: what the idle time is (on the console, file reads
+  from USB or over ps2link will change the picture completely), sound loading and encoding
+  in fights (a converted-sound cache would take the decode and encode out of play), and warming
+  the caches during loading screens, where time is free.
+- **Act 4, after the act-change hold** (`bcb42a48`, `3d9a217e`): the held block is ~2 MB at every
+  act change once the automap image is lazy; requests that fit nowhere else are served from it;
+  it is given back for a request of 700 KiB or more. Tyrael's two files now load (the tally shows
+  1,777 KiB in three blocks at `SpriteCache.cpp:889`) and the town fails later, on a 433 KiB
+  request with 22.7 of 24.9 MB in use and the rest in pieces of 144 KiB or less. The town is
+  simply near the retail heap's limit.
+- **A stall seen twice** (a hold of 1.6-2 MB held, nothing in the log, no crash screen: once in
+  Act 3's load, once at frame 2,125 in Act 2's town with the waypoint list open) did not repeat on
+  the profiler build, whose watchdog would have reported where the game was spinning. Cause not
+  found; rare (2 in about 20 runs).

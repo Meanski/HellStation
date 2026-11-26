@@ -422,14 +422,14 @@ void hs_mem_report_fog_exact(void) {
                    (unsigned)(arena_largest(*a) >> 10), a->spans, (unsigned)a->misses);
     // The biggest owners, every fourth report: live KiB, blocks, peak KiB.
     if (g_on != 1 || g_reports++ % 4) return;
-    int top[12];
+    int top[48];
     int ntop = 0;
     for (int k = 0; k < 256; k++) {
         if (!g_sites[k].live) continue;
         int i = ntop;
-        if (ntop < 12) ntop++;
-        else if (g_sites[top[11]].live >= g_sites[k].live) continue;
-        else i = 11;
+        if (ntop < 48) ntop++;
+        else if (g_sites[top[47]].live >= g_sites[k].live) continue;
+        else i = 47;
         while (i > 0 && g_sites[top[i - 1]].live < g_sites[k].live) { top[i] = top[i - 1]; i--; }
         top[i] = k;
     }

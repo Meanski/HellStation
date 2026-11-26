@@ -14,6 +14,7 @@ extern "C" LPSTR WINAPI GetCommandLineA(void) { return (LPSTR)g_commandLine.c_st
 
 int hs_game_main(int argc, char** argv) {
     hs_teb_attach_current_thread();
+    hs_mark_main_thread();
 
     // WinMain's lpCmdLine excludes the program name; GetCommandLineA includes it.
     std::string args;

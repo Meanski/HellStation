@@ -311,7 +311,14 @@ int hs_file_close(int fd) {
     return close(fd) == 0 ? 0 : fail();
 }
 
+static int64_t file_read_impl(int fd, void* buf, uint32_t n);
 int64_t hs_file_read(int fd, void* buf, uint32_t n) {
+    uint32_t t0 = hs_ticks_ms();
+    int64_t r = file_read_impl(fd, buf, n);
+    hs_block_note(0, hs_ticks_ms() - t0, r > 0 ? (uint32_t)r : 0);
+    return r;
+}
+static int64_t file_read_impl(int fd, void* buf, uint32_t n) {
     if (DiscFile* f = disc_file(fd)) {
         DiscGuard g;
         int64_t r = disc_read(*f, fd, buf, n);
