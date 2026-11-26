@@ -76,7 +76,7 @@ void stack_frames(uint32_t sp, uint32_t skip) {
     int found = 0;
     for (uint32_t a = sp; a < sp + 4096 && a < 0x02000000 && found < 24; a += 4) {
         uint32_t w = *(const uint32_t*)a;
-        if (w != skip && after_call(w)) { hs_log("HS-FRAME %08x", w - 8); found++; }
+        if (w != skip && after_call(w)) { hs_log("HS-FRAME %08x", (unsigned)(w - 8)); found++; }
     }
 }
 
@@ -149,7 +149,7 @@ void hs_backtrace(const char* why) {
     hs_log("HellStation backtrace (%s)", why ? why : "");
     uint32_t sp = (uint32_t)(uintptr_t)__builtin_frame_address(0);
     uint32_t ra = (uint32_t)(uintptr_t)__builtin_return_address(0);
-    if (in_text(ra)) hs_log("HS-FRAME %08x", ra - 8);
+    if (in_text(ra)) hs_log("HS-FRAME %08x", (unsigned)(ra - 8));
     stack_frames(sp, ra);
     if (why && (!__builtin_strcmp(why, "Fog halt") || !__builtin_strcmp(why, "RaiseException"))) hs_crash_halt(why);
 }
