@@ -3,6 +3,7 @@
 
   HSB=build-ps2-os tools/port/drive.py wp        # walk to the Act 1 town waypoint, take it to the Black Marsh
   HSB=build-ps2-os tools/port/drive.py hunt 20   # teleport to the nearest monsters and cast at them, 20 rounds
+  HSB=build-ps2-os tools/port/drive.py hop 5      # town to town by waypoint, Act 1 to Act 5
   HSB=build-ps2-os tools/port/drive.py acts 3     # each act's town, then a field area with 3 rounds of
                                                   # fighting, by waypoint (needs Normal's waypoints)
 
@@ -102,7 +103,13 @@ def hunt(rounds):
             x, y = toward(sx, sy, 190)
             send(f"+5 move {x} {y}", f"+17 click {x} {y} right"); time.sleep(3 * SLOW); print(f"teleported toward monster {cls} ({dx},{dy})")
         print("  " + "\n  ".join(l[:120] for l in mem()))
-if cmd == "hunt":
+if cmd == "hop":
+    # Town to town by waypoint, no field area: act 1 -> 2 -> ... -> N.
+    last = int(sys.argv[2]) if len(sys.argv) > 2 else 5
+    for act in range(1, last):
+        open_wp(TOWN_WP[act]); take_wp(act + 1, 0); print(f"act {act + 1} town: arrived")
+        print("  " + "\n  ".join(l[:120] for l in mem()))
+elif cmd == "hunt":
     hunt(int(sys.argv[2]) if len(sys.argv) > 2 else 3)
 elif cmd == "acts":
     # Each act's town, then its list's second destination (Cold Plains, Sewers
