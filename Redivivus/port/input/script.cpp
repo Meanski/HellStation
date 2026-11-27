@@ -156,7 +156,20 @@ void Script::poll_live(const char* path, uint32_t frame) {
         if (!len || line[len - 1] != '\n') break;  // a line still being written: next time
         liveOffset_ += (long)len;
         Step step;
-        if (parse(line, frame, &step)) { add(std::move(step)); n++; }
+        if (parse(line, frame, &step)) {
+            // The step as a script line with its absolute frame, so a live
+            // session can be replayed (`input record:` lines -> a script).
+            const char* rest = line;
+            while (*rest == ' ' || *rest == '\t' || *rest == '+') rest++;
+            while (*rest >= '0' && *rest <= '9') rest++;
+            while (*rest == ' ' || *rest == '\t') rest++;
+            char text[480];
+            std::snprintf(text, sizeof text, "%s", rest);
+            if (char* nl = std::strchr(text, '\n')) *nl = 0;
+            hs_log("input record: %u %s", (unsigned)step.frame, text);
+            add(std::move(step));
+            n++;
+        }
     }
     std::fclose(f);
     if (n) hs_log("live input: %u steps at frame %u", n, (unsigned)frame);

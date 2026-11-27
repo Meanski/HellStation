@@ -16,6 +16,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <kernel.h>
 #include <libmc.h>
 #include <loadfile.h>
@@ -265,8 +266,31 @@ int main(int argc, char** argv) {
     // The software (GDI) renderer is the one the port presents; it's the game's
     // windowed mode, -w. A loader may pass its own arguments instead.
     static char arg0[] = "d2.elf", argW[] = "-w";
-    static char* defaultArgs[] = {arg0, argW, nullptr};
-    if (argc < 2) { argc = 2; argv = defaultArgs; }
+    static char* defaultArgs[16] = {arg0, argW, nullptr};
+    if (argc < 2) {
+        argc = 2;
+        argv = defaultArgs;
+        // Booted over host:, extra arguments may sit beside the ELF in
+        // hs_args.txt (tests: `-seed N` makes every game the same map and
+        // monsters, for a fight benchmark that repeats).
+        static char extra[256];
+        int fd = g_fromDisc ? -1 : open("host:hs_args.txt", O_RDONLY);
+        if (fd >= 0) {
+            int n = read(fd, extra, sizeof extra - 1);
+            close(fd);
+            extra[n > 0 ? n : 0] = 0;
+            for (char* p = extra; *p && argc < 15;) {
+                while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') *p++ = 0;
+                if (!*p) break;
+                char* word = p;
+                while (*p && *p != ' ' && *p != '\n' && *p != '\r' && *p != '\t') p++;
+                if (*p) *p++ = 0;
+                defaultArgs[argc++] = word;
+            }
+            defaultArgs[argc] = nullptr;
+            hs_log("arguments from hs_args.txt: %d in all", argc);
+        }
+    }
     return hs_game_main(argc, argv);
 }
 

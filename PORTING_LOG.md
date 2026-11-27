@@ -1786,3 +1786,23 @@ runs, each with different packs). A repeatable fight benchmark is next.
 - **Still slow**: loads the cache doesn't answer (a Poison Nova pack: `poisonNova.dcc` read 131
   times in 15 s), the IOP copy of a hit (2.2 ms for 25 KiB), decodes (11-12 ms each). Town is
   unchanged (43 ms a frame, no sound stream ran dry).
+
+## 2026-11-28: a fight benchmark that repeats
+
+In short: `tools/port/fight-bench.sh` replays a recorded Black Marsh hunt in a seeded game; two
+runs of one build took 155.5 and 166.3 s for the fight (7% apart), where unseeded hunts varied
+two- to fourfold. Changes to fight speed are measured with it from now on.
+
+- **Seed**: the game's own `-seed` option (`GAME_SetForcedGameSeed`). On a host boot the PS2
+  build reads extra arguments from `hs_args.txt` beside the ELF (`backend/ps2/main.cpp`).
+  Seeded, `drive.py`'s hunt still diverged after it started reacting to monsters (two runs:
+  173 and 230 s): it answers what it sees, in wall-clock time.
+- **Recorded inputs**: every live input step is logged as `input record: <frame> <step>`
+  (`input/script.cpp`); `tools/port/scripts/fight-bench.txt` is one seeded `wp` + `hunt 14`
+  session's steps, after the save-loading script, replayed by frame. Its `where` steps log the
+  player's position: two replays matched exactly for the first nine and stayed within a few
+  units after.
+- **Tried and dropped**: a frame-locked clock for the main thread (40 ms a frame, sleeps
+  moving it on) to make runs identical. The front end and the game loop wait on time in ways
+  it didn't satisfy (the game stopped presenting), and the first two tries read a frame counter
+  that never moved (a weak `extern "C"` reference to a C++ function).

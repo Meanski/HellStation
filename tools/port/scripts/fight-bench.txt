@@ -1,0 +1,102 @@
+# The fight benchmark (tools/port/fight-bench.sh): a seeded game (-seed 1234567, hs_args.txt),
+# the owner's save loaded, then a Black Marsh hunt recorded from drive.py wp + hunt 14
+# (input record: lines) and replayed frame by frame. where steps log the player's position
+# to check a run follows the recording.
+550  click 400 308      # Single Player (main menu is up by ~500)
+760  click 700 555      # OK -> mang (list is up by ~720)
+840  click 400 281      # Normal
+960  key 0x43           # C: mercenary panel -> character panel
+1000 key 0x43           # C: closed
+1330 where
+1380 move 509 246
+1392 click 509 246
+1455 where
+1505 move 509 246
+1517 click 509 246
+1530 where
+1580 move 509 228
+1592 click 509 228
+1680 where
+1755 move 464 252
+1767 click 464 252
+1840 move 125 219
+1852 click 125 219
+2030 where
+2080 where
+2130 move 216 391
+2142 click 216 391 right
+2205 where
+2255 move 217 391
+2267 click 217 391 right
+2305 where
+2355 move 214 390
+2367 click 214 390 right
+2405 where
+2455 move 320 224
+2467 click 320 224
+2485 move 321 224
+2497 click 321 224
+2515 move 322 224
+2527 click 322 224
+2545 move 323 224
+2557 click 323 224
+2580 where
+2630 move 464 104
+2642 click 464 104
+2660 move 465 104
+2672 click 465 104
+2690 move 466 104
+2702 click 466 104
+2720 move 467 104
+2732 click 467 104
+2755 where
+2830 move 227 398
+2842 click 227 398 right
+2930 where
+2980 move 224 336
+2992 click 224 336
+3010 move 225 336
+3022 click 225 336
+3040 move 226 336
+3052 click 226 336
+3070 move 227 336
+3082 click 227 336
+3130 where
+3205 move 176 88
+3217 click 176 88
+3235 move 177 88
+3247 click 177 88
+3265 move 178 88
+3277 click 178 88
+3295 move 179 88
+3307 click 179 88
+3330 where
+3405 move 482 330
+3417 click 482 330 right
+3480 where
+3555 move 482 329
+3567 click 482 329 right
+3655 where
+3705 move 464 280
+3717 click 464 280
+3735 move 465 280
+3747 click 465 280
+3765 move 466 280
+3777 click 466 280
+3795 move 467 280
+3807 click 467 280
+3880 where
+3955 move 80 72
+3967 click 80 72
+3985 move 81 72
+3997 click 81 72
+4015 move 82 72
+4027 click 82 72
+4045 move 83 72
+4057 click 83 72
+4105 where
+4180 move 489 316
+4192 click 489 316 right
+4280 where
+4355 move 489 316
+4367 click 489 316 right
