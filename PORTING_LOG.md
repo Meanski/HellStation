@@ -1826,3 +1826,19 @@ town-to-town route then ran out at the Act 3 -> 4 change in one run of two. Kept
   the general heap): the route halted entering Act 4 on the first run too. Act 4's town leaves
   no room to grow the sprite cache however it is placed; the cheaper lever is making a cache
   miss cost less (the IOP copy of a hit, 2.2 ms; loads it doesn't answer).
+
+## 2026-11-28 (later): the sprite cache at 2.5 MB in an arena of its own: fights 19% faster
+
+In short: the sprite cache's budget and a sprite arena are both 2.5 MB, and the sprites kept as
+their raw file (`SpriteCache.cpp:0x379`, Act 4's Tyrael) and the reads for decoding (`0x369`) go
+into the arena too. Fight benchmark: 134.4 and 127.9 s (155.5 and 166.3 s at 2 MB in the shared
+heap). Town to town: Acts 1-5 in 4 runs of 5.
+
+- **Why the raw files matter**: with the arena but Tyrael's two files (789 + 825 KiB) still in
+  the shared heap, Act 4 failed on the 825 KiB one with the largest free block at 807 KiB. In
+  the arena, emptied by the act change's eviction, they fit.
+- **Open**: the fifth route run stalled at the first town load (frame ~800, before any act
+  change): no heap failure, no halt, nothing in the log. The same kind of stall was seen twice
+  in about 20 runs before (2026-11-27), before any of today's changes; one in five can't say
+  whether this change makes it likelier. The profiler build's watchdog now dumps every thread's
+  state when it happens; its heap is too small for the route, so it needs catching in a town.

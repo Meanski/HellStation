@@ -182,16 +182,17 @@ bool in_region(size_t n) { return n >= kRegionFrom; }
 // first sound.
 //
 // The sprite cache (the decoded frames, Codec.cpp:0x561; the compressed files
-// read for decoding, SpriteCache.cpp:0x3da; the cache's own blocks,
-// SpriteCache.cpp:0x517/0x96d): 20-600 KiB blocks evicted
-// least-recently-used under its 2 MB budget; the heap failure in the Cold
-// Plains had 289 KiB free in pieces of 61 KiB or less (PORTING_LOG, 2026-11-25).
-// Off by default: measured at 2.5 MB (PORTING_LOG, 2026-11-26) it cut the
-// heap's unusable free space in a fight from 1,433 to 317 KiB but didn't make
-// fights faster, and the all-acts route then ran out of memory on an act change
-// with 708 KiB of the arena unused. Set a size to measure again.
+// read for decoding, SpriteCache.cpp:0x3da/0x369; sprites kept as their raw
+// file, SpriteCache.cpp:0x379, like Act 4's Tyrael, 789 + 825 KiB; the cache's
+// own blocks, SpriteCache.cpp:0x517/0x96d): 20-800 KiB blocks evicted
+// least-recently-used under its budget. 2.5 MB, with the cache's budget 2.5 MB
+// (sprite_cache_cap.cpp): the fight benchmark 19% faster than a 2 MB cache in
+// the shared heap. In the shared heap a 2.5 MB cache left it in pieces and Act
+// 4's town ran out; with the arena but Tyrael's raw files in the heap it missed
+// by 18 KiB; with them in the arena (emptied at every act change) the route
+// reached Act 5 in 4 runs of 5 (PORTING_LOG, 2026-11-28).
 #ifndef HS_SPRITE_ARENA_KIB  // compile definition; 0: no sprite arena
-#  define HS_SPRITE_ARENA_KIB 0
+#  define HS_SPRITE_ARENA_KIB 2560
 #endif
 struct Span { uint32_t at, size; };
 struct Arena {
@@ -277,7 +278,8 @@ size_t arena_largest(const Arena& a) {
 bool sprite_site(const char* file, int32_t line) {
     if (!file) return false;
     if (line == 0x561) return strstr(file, "Codec.cpp") != nullptr;
-    if (line == 0x517 || line == 0x96d || line == 0x3da) return strstr(file, "SpriteCache.cpp") != nullptr;
+    if (line == 0x517 || line == 0x96d || line == 0x3da || line == 0x369 || line == 0x379)
+        return strstr(file, "SpriteCache.cpp") != nullptr;
     return false;
 }
 
