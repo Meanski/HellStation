@@ -1822,3 +1822,7 @@ town-to-town route then ran out at the Act 3 -> 4 change in one run of two. Kept
 - **So**: the speed is there if sprites stop breaking up the heap. A sprite arena of its own
   (as the sound samples have, `fog_exact_alloc.cpp`) would keep their churn out of the general
   heap; it needs Act 4's big sprite files (Tyrael, 789 + 825 KiB) to fit too. Not tried yet.
+- **Arena and cache both 2.5 MB** (`HS_SPRITE_ARENA_KIB=2560`, sprites' allocations kept out of
+  the general heap): the route halted entering Act 4 on the first run too. Act 4's town leaves
+  no room to grow the sprite cache however it is placed; the cheaper lever is making a cache
+  miss cost less (the IOP copy of a hit, 2.2 ms; loads it doesn't answer).
