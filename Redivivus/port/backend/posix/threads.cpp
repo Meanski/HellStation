@@ -285,6 +285,8 @@ constexpr size_t kPaintMargin = 16 * 1024;  // unpainted: below the start, the g
 struct EeStack { uint8_t* base; size_t size, painted; };
 EeStack g_stacks[kMaxStacks];
 int g_nStacks;
+int g_mainStack = -1;
+size_t g_mainDeepest;
 
 // Total bytes in game thread stacks, and the deepest any of them has been used.
 void hs_ee_stack_usage(size_t* total, size_t* deepest) {
@@ -292,6 +294,10 @@ void hs_ee_stack_usage(size_t* total, size_t* deepest) {
     for (int i = 0; i < g_nStacks; i++) {
         size_t untouched = 0;  // stacks grow down: count the pattern from the bottom
         while (untouched < g_stacks[i].painted && g_stacks[i].base[untouched] == kStackFill) untouched++;
+        if (i == g_mainStack) {  // the main thread's: reported on its own (it is not one of the game's threads)
+            g_mainDeepest = g_stacks[i].size - untouched;
+            continue;
+        }
         *total += g_stacks[i].size;
         size_t used = g_stacks[i].size - untouched;  // includes the unpainted margin: a slight overestimate
         if (used > *deepest) *deepest = used;
@@ -300,6 +306,19 @@ void hs_ee_stack_usage(size_t* total, size_t* deepest) {
 
 // Runs first on the new thread: the kernel knows its stack's bounds; everything
 // from the bottom up to a margin below here is unused, so paint it.
+static void paint_own_stack();
+// The main thread's stack: its bounds come from the kernel as for any thread.
+// Measured because it sits right above the heap's top (backend/ps2/memory.cpp,
+// kRetailTop): past its 128 KiB it would write into the heap.
+extern "C" void hs_ee_paint_main_stack(void) {
+    int before = g_nStacks;
+    paint_own_stack();
+    if (g_nStacks > before) {
+        g_mainStack = before;
+        hs_log("main thread stack: %u KiB at %p", (unsigned)(g_stacks[before].size >> 10), g_stacks[before].base);
+    }
+}
+extern "C" size_t hs_ee_main_stack_deepest(void) { return g_mainDeepest; }
 static void paint_own_stack() {
     ee_thread_status_t st;
     if (ReferThreadStatus(GetThreadId(), &st) < 0 || !st.stack || st.stack_size <= 0) return;

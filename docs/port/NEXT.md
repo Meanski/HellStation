@@ -8,6 +8,13 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-11-28: fights at town speed; the rare freeze found.** IOP cache hits are one DMA
+into the game's buffer (231 us, was 2.2 ms); fight frames average 44-48 ms like towns, so what's
+left is plain per-frame work that needs the console's cycle counts. The 1-in-4 route freeze was
+a null read through Win32's current-thread pseudo-handle every 30 s that sometimes sent the
+EE kernel into an endless TLB-miss loop: 16 of 16 routes clean since (PORTING_LOG, both
+2026-11-28 entries).
+
 **2026-11-27 (evening): sound listened to; town ambience fixed.** The first listen found town
 ambience looping every 15-20 s: Storm's I/O thread, which unpacks the streamed effects, ran
 below the main thread (EE priority 60 under 1, no time slicing). It now runs above it, as Storm

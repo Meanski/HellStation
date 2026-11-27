@@ -171,6 +171,13 @@ int card_stat(const std::string& path, int* isDir, int64_t* size) {
 // the exact spelling doesn't exist. Components that don't exist at all are
 // kept as given (so creating a new file works).
 std::string resolve(const std::string& path) {
+    if (path.size() > 4096) {  // a garbage length: once an abort in an act change (PORTING_LOG, 2026-11-28); say where
+        const uint32_t* w = (const uint32_t*)&path;
+        hs_log("files: resolve of a %u-byte path: string at %p words %08x %08x %08x %08x %08x %08x", (unsigned)path.size(),
+               (const void*)&path, (unsigned)w[0], (unsigned)w[1], (unsigned)w[2], (unsigned)w[3], (unsigned)w[4],
+               (unsigned)w[5]);
+        hs_backtrace("garbage path");
+    }
     if (on_disc(path)) return disc_name(path);
     struct stat st;
     if (on_card(path)) {  // case-insensitive lookups need a working stat: take the path as given
@@ -250,6 +257,10 @@ int hs_path_resolve(const char* path, char* out, size_t outSize) {
 }
 
 int hs_file_open(const char* path, int access, int disposition) {
+    if (path && std::strlen(path) > 1024) {  // as in resolve
+        hs_log("files: open of a %u-byte path at %p", (unsigned)std::strlen(path), (const void*)path);
+        hs_backtrace("garbage path");
+    }
     std::string p = resolve(path);
     int flags = (access & HS_OPEN_WRITE) ? ((access & HS_OPEN_READ) ? O_RDWR : O_WRONLY) : O_RDONLY;
     switch (disposition) {

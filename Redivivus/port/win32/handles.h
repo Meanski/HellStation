@@ -14,6 +14,15 @@ struct HsObject {
     virtual ~HsObject() { magic = 0; }
 };
 
+// Could h point at one of our objects? Small values (the game passes 0-15 as
+// handles in places, and Win32's pseudo-handles are -1/-2) and misaligned ones
+// are never ours; reading their magic would load from the null page, which a
+// real PS2 faults on.
+inline bool hs_handle_plausible(HANDLE h) {
+    uintptr_t v = (uintptr_t)h;
+    return v >= 0x10000 && !(v & 3) && h != INVALID_HANDLE_VALUE && v < (uintptr_t)-0x10000;
+}
+
 // Validates a HANDLE and its kind; null on mismatch (and SetLastError(ERROR_INVALID_HANDLE)).
 HsObject* hs_handle_get(HANDLE h, HsObject::Kind kind);
 template <class T> T* hs_handle_as(HANDLE h) { return static_cast<T*>(hs_handle_get(h, T::kKind)); }

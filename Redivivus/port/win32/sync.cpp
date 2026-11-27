@@ -69,7 +69,7 @@ struct HsThreadObj : Waitable {
 
 Waitable* as_waitable(HANDLE h) {
     HsObject* o = (HsObject*)h;
-    if (!o || h == INVALID_HANDLE_VALUE || o->magic != HsObject::kMagic) return nullptr;
+    if (!hs_handle_plausible(h) || o->magic != HsObject::kMagic) return nullptr;
     switch (o->kind) {
     case HsObject::Event: case HsObject::Semaphore: case HsObject::Mutex: case HsObject::Thread:
         return static_cast<Waitable*>(o);

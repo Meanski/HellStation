@@ -4,7 +4,7 @@
 
 HsObject* hs_handle_get(HANDLE h, HsObject::Kind kind) {
     HsObject* o = (HsObject*)h;
-    if (!o || h == INVALID_HANDLE_VALUE || o->magic != HsObject::kMagic || o->kind != kind) {
+    if (!hs_handle_plausible(h) || o->magic != HsObject::kMagic || o->kind != kind) {
         SetLastError(ERROR_INVALID_HANDLE);
         return nullptr;
     }
@@ -25,7 +25,7 @@ void hs_stub_once(const char* name, const char* note) {
 
 BOOL WINAPI CloseHandle(HANDLE h) {
     HsObject* o = (HsObject*)h;
-    if (!o || h == INVALID_HANDLE_VALUE || o->magic != HsObject::kMagic) {
+    if (!hs_handle_plausible(h) || o->magic != HsObject::kMagic) {
         SetLastError(ERROR_INVALID_HANDLE);
         return FALSE;
     }
@@ -35,7 +35,7 @@ BOOL WINAPI CloseHandle(HANDLE h) {
 
 BOOL WINAPI DuplicateHandle(HANDLE, HANDLE src, HANDLE, LPHANDLE dst, DWORD, BOOL, DWORD) {
     HsObject* o = (HsObject*)src;
-    if (!o || o->magic != HsObject::kMagic) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    if (!hs_handle_plausible((HANDLE)o) || o->magic != HsObject::kMagic) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
     ++o->refs;
     if (dst) *dst = src;
     return TRUE;

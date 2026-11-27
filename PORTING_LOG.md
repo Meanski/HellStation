@@ -1860,3 +1860,37 @@ so hits weren't what a fight waits on any more; this frees the time, it doesn't 
 - The first 64 hits are still checked against fresh decodes: 64 of 64 identical, both runs.
 - Emulator timings only rank: PCSX2 makes SIF DMA close to free and charges the IOP's memcpy, so
   on a console the gain will be smaller (the DMA's own time stays). Still strictly less work.
+
+## 2026-11-28: the rare freeze was a null read every 30 s; 16 of 16 routes clean
+
+In short: about one town-to-town route run in four froze or aborted (the "stall at the first town
+load" of the last two days). Fog's high-resolution timer refresh (`LogManager.cpp`, every 30 s)
+calls `GetThreadPriority`/`SetThreadPriority` on `GetCurrentThread()`, Win32's pseudo-handle
+`-2`; our handle lookup read the object's magic through it, a load from address `0x2`. PCSX2
+logs those as "TLB Miss" and usually carries on, but sometimes the EE kernel then wrote through
+a near-null pointer itself and looped forever in a TLB-miss handler with interrupts off: the
+whole machine stopped, no thread logged. Handle lookups now refuse small, misaligned and
+pseudo-handle values before reading anything (`win32/handles.h`, `hs_handle_plausible`). After:
+16 of 16 route runs reached Act 5's town (8 on the profiler build, 8 on the normal one; before,
+failures came 1 in 3-5 runs), and the normal build's `pcsx2.log` has no TLB miss at all.
+
+- **How it was found.** The profiler's watchdog never fired, so the thread dump was useless;
+  the RAM log ring (read over PINE) stopped where the host log did. A buffer of the profiler's
+  last 256 sampled PCs (`hs_prof_recent`, read over PINE) didn't move between two reads 2 s
+  apart: interrupts were off. PCSX2's own log was 920 MB of `TLB Miss, pc=0x8000464c
+  addr=0x5328`, preceded by one kernel store to `0x2` (pc `0x800045b4`) and, minutes before,
+  our loads from `0x2` in `hs_handle_get`. The kernel code read over PINE is
+  `ReferThreadStatus` (a 76-byte thread table at `0x8001a648`) writing its result through the
+  caller's pointer. Every caller in the ELF passes a good pointer; `ReferThreadStatus` is now
+  wrapped (`-Wl,--wrap`, `backend/ps2/crash.cpp`) to log and refuse a bad one. It never fired
+  in the 16 runs. That the kernel's bad store follows our null reads is inferred from the
+  timeline; the fix removing both the reads and the freezes is the evidence.
+- **On a console** the null read itself would have been an address error, every 30 s:
+  `hs_handle_plausible` matters there regardless.
+- **The other failure, an abort in the Act 2 -> 3 change**: `operator new` of 32 MB from the
+  path resolver (`files.cpp`), the path string's length being a main-stack address. Seen twice,
+  both in runs that also had the null reads; not seen since. Guards stay: the first heap
+  failure logs its exact size and a backtrace, and a path over 1 KiB (4 KiB as a string) is
+  logged with a backtrace before anything is allocated for it.
+- **The main thread's stack** is now painted and reported (`main thread stack: deepest use`):
+  39 KiB of 128 through the route, so it isn't near the heap below it.

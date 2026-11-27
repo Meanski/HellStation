@@ -197,6 +197,7 @@ void hs_mem_report(unsigned frame) {
            kVmNames[kVmBoth], kib(v[kVmBoth].live), kib(v[kVmBoth].peak),
            kib(g_heapLive.load()), kib(g_heapPeak.load()));
     if (c.stacks) hs_log("  thread stacks %u KiB, deepest use %u KiB", kib(c.stacks), kib(c.stack_deepest));
+    if (c.main_stack_deepest) hs_log("  main thread stack: deepest use %u KiB", kib(c.main_stack_deepest));
     if (frame % 500 == 0) hs_mem_report_fog();
 }
 BOOL WINAPI VirtualProtect(LPVOID, SIZE_T, DWORD newProt, PDWORD oldProt) {

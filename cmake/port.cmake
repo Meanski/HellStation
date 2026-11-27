@@ -282,6 +282,8 @@ function(hs_port_link target)
             target_compile_definitions(hs_backend PRIVATE HS_PROFILE)
             target_link_options(${target} PRIVATE -Wl,--wrap=memcpy -Wl,--wrap=memset)
         endif()
+        # backend/ps2/crash.cpp checks every ReferThreadStatus call's status pointer.
+        target_link_options(${target} PRIVATE -Wl,--wrap=ReferThreadStatus)
         # backend/ps2/memory.cpp replaces libcglue's _sbrk; pull it before libc asks.
         target_link_options(${target} PRIVATE -Wl,-u,_sbrk)
     endif()

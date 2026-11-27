@@ -30,7 +30,8 @@
 #include "Redivivus/port/platform.h"
 
 extern "C" char _ftext[], _end[];
-extern "C" void hs_ee_stack_usage(size_t* total, size_t* deepest);  // backend/posix/threads.cpp
+extern "C" void hs_ee_stack_usage(size_t* total, size_t* deepest);
+extern "C" size_t hs_ee_main_stack_deepest(void);  // backend/posix/threads.cpp
 
 namespace {
 constexpr uintptr_t kRetailTop = 0x02000000 - 0x20000;  // 32 MB less the main stack (128 KiB)
@@ -268,6 +269,10 @@ void out_of_memory(const char* who, size_t n) {
     hs_log("heap: failure %u: %s(%u KiB) from %p failed: %u KiB in use, %u KiB free, largest free block %u KiB, %u KiB in all",
            s_count, who, (unsigned)(n >> 10), g_caller, (unsigned)(used >> 10), (unsigned)((pool_size() - used) >> 10),
            (unsigned)(largest >> 10), (unsigned)(pool_size() >> 10));
+    if (s_count == 1) {  // who asked: the allocator's caller is often only operator new
+        hs_log("heap: failure 1 asked for %u bytes", (unsigned)n);
+        hs_backtrace("heap failure");
+    }
     if (s_count == 1 && hs_mem_report_owners) hs_mem_report_owners();  // who holds the heap
     if (s_count == 1) gap_report(nullptr, "largest free at the failure");
     if (s_count == 1) {
@@ -715,4 +720,5 @@ void hs_mem_query(hs_mem_info* out) {
     // its sprite, tile and sound caches from this (D2Client UI/Draw.cpp).
     out->phys_total = 32u << 20;
     hs_ee_stack_usage(&out->stacks, &out->stack_deepest);
+    out->main_stack_deepest = hs_ee_main_stack_deepest();
 }

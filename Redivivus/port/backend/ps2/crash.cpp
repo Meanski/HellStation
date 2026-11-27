@@ -182,3 +182,25 @@ void hs_crash_halt(const char* why) {
     scr_printf("  The log is in %s.\n", hs_log_on_card() ? "mc0:/HELLSTAT/hs.log" : "hs.log beside the ELF");
     halt_quietly();
 }
+
+// ReferThreadStatus with a status pointer outside RAM sends the EE kernel into
+// an endless TLB-miss loop with interrupts off: the whole machine freezes, no
+// thread logs, no crash report (seen 2026-11-28: a call with the pointer 2, in
+// a load, about one route run in four). Every call goes through here
+// (-Wl,--wrap=ReferThreadStatus, cmake/port.cmake): a bad pointer is logged
+// with the caller and refused.
+extern "C" s32 __real_ReferThreadStatus(s32 thread_id, ee_thread_status_t* info);
+extern "C" s32 __wrap_ReferThreadStatus(s32 thread_id, ee_thread_status_t* info) {
+    uint32_t p = (uint32_t)(uintptr_t)info;
+    uint32_t ram = p & 0x0fffffff;  // the cached, uncached and accelerated views of RAM
+    bool ok = !(p & 3) && (((p >> 28) <= 3 && ram >= 0x00080000 && ram + sizeof *info <= 0x02000000) ||
+                           (p >> 24) == 0x70);  // or the scratchpad
+    if (!ok) {
+        static unsigned s_bad;
+        if (++s_bad <= 20)
+            hs_log("ReferThreadStatus(%d, %p) from %p: not a status pointer; refused (%u so far)", (int)thread_id,
+                   (void*)info, __builtin_return_address(0), s_bad);
+        return -1;
+    }
+    return __real_ReferThreadStatus(thread_id, info);
+}

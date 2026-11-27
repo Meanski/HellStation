@@ -62,9 +62,18 @@ void report_callers(Caller* c, bool byBytes, unsigned size = kCallers, const cha
     }
 }
 
+}  // namespace
+// The last 256 sampled addresses, kernel ones too, for reading over PINE when
+// the EE freezes so hard that no thread logs (tools/port: read hs_prof_recent).
+extern "C" {
+__attribute__((used)) volatile uint32_t hs_prof_recent[256];
+__attribute__((used)) volatile uint32_t hs_prof_recent_pos;
+}
+namespace {
 int on_timer(int, void*, void* addr) {
     *T1_MODE = *T1_MODE | (1u << 10);  // clear the compare flag (write 1)
     uint32_t a = (uint32_t)(uintptr_t)addr;
+    hs_prof_recent[hs_prof_recent_pos++ & 255] = a;
     g_total++;
     if (a < (uint32_t)(uintptr_t)_ftext || a >= (uint32_t)(uintptr_t)_etext) { g_outside++; return 0; }
     uint32_t b = a >> 4;

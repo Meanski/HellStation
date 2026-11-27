@@ -39,6 +39,7 @@ typedef struct hs_mem_info {
     size_t heap_limit;  // what a retail machine leaves the heap (PS2: _end to EndOfHeap)
     size_t phys_total;  // RAM to report to the game (GlobalMemoryStatus); it sizes caches from it
     size_t stacks;      // game thread stacks, where they're real RAM (EE), and the deepest use
+    size_t main_stack_deepest;  // the main thread's stack, where measured (EE)
     size_t stack_deepest;
 } hs_mem_info;
 void hs_mem_query(hs_mem_info* out);
