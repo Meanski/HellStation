@@ -1806,3 +1806,19 @@ two- to fourfold. Changes to fight speed are measured with it from now on.
   moving it on) to make runs identical. The front end and the game loop wait on time in ways
   it didn't satisfy (the game stopped presenting), and the first two tries read a frame counter
   that never moved (a weak `extern "C"` reference to a C++ function).
+
+## 2026-11-28: a 2.5 MB sprite cache: 19% off the fight, and Act 4 runs out
+
+In short: with the sprite cache at 2.5 MB instead of 2, the fight benchmark took 128.2 and 131.2 s
+(155.5 and 166.3 s at 2 MB): about 19% faster, no memory failure in the fight. But the
+town-to-town route then ran out at the Act 3 -> 4 change in one run of two. Kept at 2 MB.
+
+- **Fixed 2.5 MB**: route run 1 reached Act 5; run 2 halted entering Act 4 (a 512 KiB request,
+  23.6 MB in use, 1.2 MB free, largest free 101 KiB).
+- **2.5 MB except in Act 4** (the limit, `pMaxMemory` at +0x04 of the cache's control block,
+  set at each act change after the cache is emptied): halted entering Act 4 on the first run
+  (22.0 MB in use, 2.8 MB free, largest free 168 KiB). The bigger cache in Acts 1-3 leaves the
+  heap in pieces that the act change's eviction doesn't put back together.
+- **So**: the speed is there if sprites stop breaking up the heap. A sprite arena of its own
+  (as the sound samples have, `fog_exact_alloc.cpp`) would keep their churn out of the general
+  heap; it needs Act 4's big sprite files (Tyrael, 789 + 825 KiB) to fit too. Not tried yet.
