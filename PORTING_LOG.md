@@ -1842,3 +1842,21 @@ heap). Town to town: Acts 1-5 in 4 runs of 5.
   in about 20 runs before (2026-11-27), before any of today's changes; one in five can't say
   whether this change makes it likelier. The profiler build's watchdog now dumps every thread's
   state when it happens; its heap is too small for the route, so it needs catching in a town.
+
+## 2026-11-28: an IOP cache hit is one DMA into the game's buffer, 10x cheaper
+
+In short: a sprite the IOP cache holds now comes back as one SIF DMA from the IOP's pool straight
+into the buffer the game decodes into (`backend/ps2/l2.cpp`, `iop/l2.c`, `HSL_GET_DIRECT`), not
+32 KiB at a time through both sides' RPC buffers with a copy at each end. Paired in one run
+(alternate fetches each way): **231 us a hit (20 KiB average) against 2,230 us (28 KiB)**, about
+7x per KiB. Fight benchmark: 128.7, 132.6, 127.8 s (134.4, 127.9 before): inside its 7% spread,
+so hits weren't what a fight waits on any more; this frees the time, it doesn't show in the total.
+
+- The buffer is allocated from the entry's stored size before asking (the size hints the store
+  keeps); a miss after all frees it and drops the hint. The DMA covers the buffer's 64-byte
+  aligned middle (written back and invalidated in the EE's cache around it); the ragged head and
+  tail, under 64 bytes each, come back in the RPC's reply. A buffer too small for an aligned
+  middle takes the old chunked path.
+- The first 64 hits are still checked against fresh decodes: 64 of 64 identical, both runs.
+- Emulator timings only rank: PCSX2 makes SIF DMA close to free and charges the IOP's memcpy, so
+  on a console the gain will be smaller (the DMA's own time stays). Still strictly less work.

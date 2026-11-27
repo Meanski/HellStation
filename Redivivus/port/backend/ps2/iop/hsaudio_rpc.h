@@ -33,4 +33,5 @@ enum {
     HSL_PUT = 1,
     HSL_GET = 2,
     HSL_INFO = 3,
+    HSL_GET_DIRECT = 4,  // the entry DMA'd straight to the caller's buffer (l2.c)
 };

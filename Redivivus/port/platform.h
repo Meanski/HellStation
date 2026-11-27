@@ -191,7 +191,8 @@ int      hs_audio_store_put(int v, int handle, uint32_t frames) __attribute__((w
 // Memory outside the game's heap (the PS2's IOP) holding copies of decodes,
 // keyed by 8 words the caller makes. Store is best effort. Fetch on a hit calls
 // alloc(ctx, size) for the destination, fills it and returns 1; a miss returns
-// 0 without calling alloc. Backends without such memory answer 0 to both.
+// 0 without calling alloc, or -1 after calling it (the caller frees what alloc
+// gave). Backends without such memory answer 0 to both.
 int hs_l2_store(const uint32_t key[8], const void* a, uint32_t na, const void* b, uint32_t nb);
 int hs_l2_fetch(const uint32_t key[8], void* (*alloc)(void* ctx, uint32_t size), void* ctx);
 

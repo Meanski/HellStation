@@ -314,7 +314,9 @@ HS_CODEC_CC D2AsyncData_Line0x128* STRUCT_AllocAsyncData_Line0x128(D2PoolManager
         uint32_t key[8];
         if (celHeader && make_key(key, (int32_t)nReadSize, start, count, (char*)celHeader + 0xa0)) {
             HitCtx hit = {pMemory, nullptr, 0};
+            uint32_t th = now();
             int got = hs_l2_fetch(key, alloc_like_decoder, &hit);
+            if (got == 1) { g_l2HitTicks += (uint32_t)(now() - th); g_l2HitBytes += hit.size; }
             if (got == 1 && hit.size > (uint32_t)count * 4) {
                 g_pre.on = true;
                 g_pre.thread = (int)hs_thread_id();

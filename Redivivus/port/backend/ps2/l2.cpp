@@ -1,6 +1,7 @@
 // The EE side of the sprite decode cache in the IOP's memory (iop/l2.c).
 #include "Redivivus/port/platform.h"
 
+#include <kernel.h>
 #include <sifrpc.h>
 #include <cstring>
 
@@ -88,36 +89,64 @@ int hs_l2_store(const uint32_t key[8], const void* a, uint32_t na, const void* b
     return ok;
 }
 
-int hs_l2_fetch(const uint32_t key[8], void* (*alloc)(void* ctx, uint32_t size), void* ctx) {
-    if (!ready()) return 0;
-    hs_mutex_lock(g_lock);
-    uint8_t* dst = nullptr;
-    uint32_t total = 0, off = 0;
-    uint32_t h = key_hash(key);
-    if (g_hints[h % 1024].tag != h) {  // never stored (or its hint was replaced): most likely a miss
-        hs_mutex_unlock(g_lock);
-        return 0;
-    }
-    uint32_t hint = g_hints[h % 1024].size;
-    for (;;) {
+namespace {
+// The chunked copy (an entry through the RPC buffer, 32 KiB a call) into dst,
+// which has room for total bytes.
+bool fetch_chunks(const uint32_t key[8], uint8_t* dst, uint32_t total) {
+    for (uint32_t off = 0; off < total;) {
         wait_idle();
         memcpy(g_rpc, key, HSL_KEY_WORDS * 4);
         g_rpc[9] = off;
-        uint32_t want = total ? total - off : hint - off;
-        if (want > kChunk || want == 0) want = kChunk;
+        uint32_t want = total - off > kChunk ? kChunk : total - off;
         g_rpc[10] = want;
         SifCallRpc(&g_client, HSL_GET, 0, g_rpc, HSL_HEADER, g_rpc, HSL_HEADER + ((want + 63) & ~63u), nullptr, nullptr);
         uint32_t t = g_rpc[0], n = g_rpc[1];
-        if (!t || (total && t != total) || !n) break;  // a miss, or overwritten while we read
-        if (!dst) {
-            total = t;
-            dst = (uint8_t*)alloc(ctx, total);
-            if (!dst) break;
-        }
+        if (t != total || !n) return false;  // a miss, or overwritten while we read
         memcpy(dst + off, (uint8_t*)g_rpc + HSL_HEADER, n);
         off += n;
-        if (off >= total) break;
     }
+    return true;
+}
+
+// The whole entry in one call: the IOP DMAs its 64-byte-aligned middle
+// straight into dst and sends the ragged head and tail in the reply. No copy
+// through the RPC buffers on either side, and one round trip whatever the size.
+// 0: a miss; 1: done; -1: not possible here (use the chunks).
+int fetch_direct(const uint32_t key[8], uint8_t* dst, uint32_t total) {
+    uintptr_t d = (uintptr_t)dst, a = (d + 63) & ~(uintptr_t)63, b = (d + total) & ~(uintptr_t)63;
+    if (b <= a || ((a - d) & 3)) return -1;
+    uint32_t head = (uint32_t)(a - d), dma = (uint32_t)(b - a), tail = total - head - dma;
+    wait_idle();
+    SyncDCache((void*)a, (void*)(b - 1));  // nothing of ours in those lines to be written over the DMA later
+    memcpy(g_rpc, key, HSL_KEY_WORDS * 4);
+    g_rpc[8] = total;
+    g_rpc[9] = head;
+    g_rpc[10] = dma;
+    g_rpc[11] = (uint32_t)a;
+    SifCallRpc(&g_client, HSL_GET_DIRECT, 0, g_rpc, HSL_HEADER, g_rpc, HSL_HEADER + 128, nullptr, nullptr);
+    if (g_rpc[0] != total) return 0;
+    if (g_rpc[1] != 1) return -1;
+    InvalidDCache((void*)a, (void*)(b - 1));
+    memcpy(dst, (uint8_t*)g_rpc + HSL_HEADER, head);
+    memcpy(dst + head + dma, (uint8_t*)g_rpc + HSL_HEADER + head, tail);
+    return 1;
+}
+}  // namespace
+
+int hs_l2_fetch(const uint32_t key[8], void* (*alloc)(void* ctx, uint32_t size), void* ctx) {
+    if (!ready()) return 0;
+    uint32_t h = key_hash(key);
+    SizeHint& hint = g_hints[h % 1024];
+    if (hint.tag != h) return 0;  // never stored (or its hint was replaced): most likely a miss
+    // The hint is the stored size, so the buffer is allocated before asking.
+    // A miss after all (the ring moved on) costs an allocation, once: the hint goes.
+    uint32_t total = hint.size;
+    uint8_t* dst = (uint8_t*)alloc(ctx, total);
+    if (!dst) return 0;
+    hs_mutex_lock(g_lock);
+    int got = fetch_direct(key, dst, total);
+    if (got < 0) got = fetch_chunks(key, dst, total) ? 1 : 0;
     hs_mutex_unlock(g_lock);
-    return dst && off >= total ? 1 : (dst ? -1 : 0);  // -1: allocated but incomplete
+    if (got != 1) hint.tag = 0;
+    return got == 1 ? 1 : -1;  // -1: allocated but not filled
 }

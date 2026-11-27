@@ -11,7 +11,9 @@
 // overwritten (first in, first out). It takes what the IOP has free at the
 // first store, less a reserve, up to 1.25 MB. Its own RPC server and thread.
 #include <irx.h>
+#include <intrman.h>
 #include <sifcmd.h>
+#include <sifman.h>
 #include <sysclib.h>
 #include <sysmem.h>
 #include <thbase.h>
@@ -118,6 +120,48 @@ static void* rpc(int fno, void* data, int size) {
         memcpy(payload, g_pool + e->at + off, most);
         a[0] = e->size;
         a[1] = most;
+        break;
+    }
+    case HSL_GET_DIRECT: {
+        // key, a[8] the size the caller allocated, a[9] head bytes, a[10] DMA
+        // bytes (64-byte multiple), a[11] the EE address of [head, head+dma).
+        // The middle goes by SIF DMA straight from the pool to the caller's
+        // buffer, no copy on either side; the unaligned head and tail (under
+        // 64 bytes each) come back in the reply. Replies a[0] the entry's size
+        // (0 = miss), a[1] 1 when the DMA was done.
+        u32 total = a[8], head = a[9], dma = a[10], ee = a[11];
+        Entry* e = g_state == 1 ? find(a) : 0;
+        a[1] = 0;
+        if (!e) { a[0] = 0; break; }
+        a[0] = e->size;
+        if (e->size != total || head + dma > total || total - head - dma > 64 || head > 64 || (dma & 63) || (head & 3))
+            break;
+        {
+            SifDmaTransfer_t t[8];
+            u32 n = 0, done = 0, piece;
+            int id = 0, st;
+            while (done < dma && n < 8) {
+                piece = dma - done > 32768 ? 32768 : dma - done;
+                t[n].src = g_pool + e->at + head + done;
+                t[n].dest = (void*)(ee + done);
+                t[n].size = (int)piece;
+                t[n].attr = 0;
+                done += piece;
+                n++;
+            }
+            if (done < dma) break;
+            while (n) {
+                CpuSuspendIntr(&st);
+                id = sceSifSetDma(t, (int)n);
+                CpuResumeIntr(st);
+                if (id) break;
+                DelayThread(100);  // the DMA queue is full
+            }
+            memcpy(payload, g_pool + e->at, head);
+            memcpy(payload + head, g_pool + e->at + head + dma, total - head - dma);
+            while (sceSifDmaStat(id) >= 0) {}
+            a[1] = 1;
+        }
         break;
     }
     case HSL_INFO:
