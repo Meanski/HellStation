@@ -113,6 +113,13 @@ typedef struct hs_thread hs_thread;
 hs_thread* hs_thread_start(void (*fn)(void*), void* arg, uint32_t stackSize);
 void       hs_thread_detach(hs_thread* t);
 uint32_t   hs_thread_id(void);                // stable small id for this thread
+// Native id of the calling thread, for hs_thread_raise (-1 where there's none).
+int        hs_thread_native_self(void);
+// Runs a thread `levels` priority steps above the threads the port starts
+// (Windows' SetThreadPriority, above normal; the game asks it of Storm's I/O
+// thread). Only where threads are priority-scheduled without time slicing (the
+// EE); elsewhere nothing.
+void       hs_thread_raise(int native, int levels);
 void       hs_thread_exit(void) __attribute__((noreturn));  // end the calling thread
 
 // Log the calling thread's stack (symbolised where the target can).

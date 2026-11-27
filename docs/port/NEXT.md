@@ -8,11 +8,17 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-11-27 (evening): sound listened to; town ambience fixed.** The first listen found town
+ambience looping every 15-20 s: Storm's I/O thread, which unpacks the streamed effects, ran
+below the main thread (EE priority 60 under 1, no time slicing). It now runs above it, as Storm
+asks on Windows; town costs about 3 ms a frame for it (PORTING_LOG, "town ambience looped").
+The other port threads still run only while the main thread waits.
+
 **2026-11-27 (later): town to town reaches Act 5.** Sounds replay from the SPU2's own memory
 after their first play, so the game's main-RAM copy of each goes: the sound budget is 256 KiB
 (was 448) and its arena 288 (was 512). Waypointing town to town on the retail heap gets through
 Acts 1-5, three runs of three (PORTING_LOG, "sounds replay from SPU2 memory"). The Act 4 options
-below (Tyrael's frames, sound and tile cuts) are no longer needed for that route. Not yet heard by ear.
+below (Tyrael's frames, sound and tile cuts) are no longer needed for that route.
 
 **2026-11-25: where it stands, and real hardware next.** The controller system's steps 1-5
 work on the PS2 by scripted pad input (below). It is paused, not finished: the owner can't test

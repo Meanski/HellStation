@@ -239,6 +239,8 @@ static void prepare_memory_card() {
     }
 }
 
+// The main thread's priority (1; threads the port starts run at 60).
+extern "C" int hs_ps2_main_priority;
 int main(int argc, char** argv) {
     // Booted from a disc, argv[0] is cdrom0:\HS.ELF;1 (SYSTEM.CNF's BOOT2).
     g_fromDisc = argc > 0 && argv[0] && !__builtin_strncmp(argv[0], "cdrom0:", 7);
@@ -256,6 +258,10 @@ int main(int argc, char** argv) {
     hs_lwlr_probe();
     hs_memcpy_selftest();
     hs_log("HellStation (ps2) starting, data dir: %s", hs_data_dir());
+    {
+        ee_thread_status_t st;  // the game's main thread: threads raised above it run above this
+        if (ReferThreadStatus(GetThreadId(), &st) >= 0) hs_ps2_main_priority = st.current_priority;
+    }
     // The software (GDI) renderer is the one the port presents; it's the game's
     // windowed mode, -w. A loader may pass its own arguments instead.
     static char arg0[] = "d2.elf", argW[] = "-w";

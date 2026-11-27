@@ -250,6 +250,26 @@ hs_thread* hs_thread_start(void (*fn)(void*), void* arg, uint32_t stackSize) {
 void hs_thread_detach(hs_thread* t) { pthread_detach(t->t); }
 void hs_thread_exit(void) { pthread_exit(nullptr); }
 
+#if defined(__linux__)
+int hs_thread_native_self(void) { return -1; }
+void hs_thread_raise(int, int) {}
+#else
+int hs_thread_native_self(void) { return GetThreadId(); }
+// The game's main thread runs at priority 1 (main.cpp records it) and every
+// thread the port starts at 60, below it: those run only while the main thread
+// waits. A raised thread goes above the main thread (Windows' above-normal
+// over a normal main thread): 1 - levels, at most 0, the top.
+extern "C" { int hs_ps2_main_priority = -1; }
+void hs_thread_raise(int native, int levels) {
+    int base = hs_ps2_main_priority;
+    if (native < 0 || levels <= 0 || base < 0) return;
+    int prio = base - levels;
+    if (prio < 0) prio = 0;
+    ChangeThreadPriority(native, prio);
+    hs_log("thread %d raised to priority %d (main thread %d)", native, prio, base);
+}
+#endif
+
 uint32_t hs_thread_id(void) {
     static std::atomic<uint32_t> next{1};
     thread_local uint32_t id = 0;

@@ -60,6 +60,8 @@ struct HsThreadObj : Waitable {
     bool done = false;
     bool suspended = false;
     hs_thread* native = nullptr;
+    int priority = 0;         // SetThreadPriority's level (THREAD_PRIORITY_*)
+    int nativeId = -1;        // the running thread's native id, once it runs
     HsThreadObj() : Waitable(Thread) {}
     bool signalled(DWORD) const override { return done; }
     void acquire(DWORD) override {}
@@ -295,6 +297,10 @@ void finish_thread(HsThreadObj* t, DWORD rc) {
 void thread_entry(void* p) {
     HsThreadObj* t = (HsThreadObj*)p;
     t_self = t;
+    hs_mutex_lock(g_lock());
+    t->nativeId = hs_thread_native_self();
+    if (t->priority > 0) hs_thread_raise(t->nativeId, t->priority);
+    hs_mutex_unlock(g_lock());
     hs_teb_attach_current_thread();
     hs_teb_current()->threadId = t->id;
     finish_thread(t, t->start(t->param));
@@ -367,8 +373,28 @@ void WINAPI ExitThread(DWORD code) {
     hs_thread_exit();
 }
 
-BOOL WINAPI SetThreadPriority(HANDLE, int) { return TRUE; }
-int WINAPI GetThreadPriority(HANDLE) { return THREAD_PRIORITY_NORMAL; }
+// Above-normal levels are kept: on the EE (no time slicing; the port's threads
+// run below the main thread) a thread the game expects to pre-empt the main
+// thread otherwise runs only while it waits. Storm raises its I/O thread so;
+// below the main thread it unpacked a town's four ambience streams more slowly
+// than they play, and the SPU2 looped what was left in their rings (PORTING_LOG,
+// 2026-11-27). Lower levels and pseudo-handles (GetCurrentThread) change nothing.
+BOOL WINAPI SetThreadPriority(HANDLE h, int priority) {
+    HsThreadObj* t = hs_handle_as<HsThreadObj>(h);
+    if (!t || priority <= 0 || priority > 15) return TRUE;
+    hs_mutex_lock(g_lock());
+    if (priority > t->priority) {
+        t->priority = priority;
+        hs_log("SetThreadPriority: thread %lu raised %d", (unsigned long)t->id, priority);
+        if (t->nativeId >= 0) hs_thread_raise(t->nativeId, priority);
+    }
+    hs_mutex_unlock(g_lock());
+    return TRUE;
+}
+int WINAPI GetThreadPriority(HANDLE h) {
+    HsThreadObj* t = hs_handle_as<HsThreadObj>(h);
+    return t ? t->priority : THREAD_PRIORITY_NORMAL;
+}
 BOOL WINAPI TerminateThread(HANDLE, DWORD) { HS_STUB("threads can't be killed; ignored"); return FALSE; }
 
 DWORD WINAPI GetCurrentThreadId(void) {

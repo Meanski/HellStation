@@ -24,6 +24,8 @@
 
 #include "Redivivus/port/backend/ps2/iop/hsaudio_rpc.h"
 
+extern "C" int hs_ps2_main_priority;  // main.cpp: the game's main thread's
+
 extern unsigned char hsaudio_irx[];
 extern unsigned int size_hsaudio_irx;
 
@@ -41,6 +43,27 @@ constexpr uint32_t kPollTicksMs = 4;
 SifRpcClientData_t g_client;
 uint32_t g_rpc[HSA_RPC_BUFFER / 4] __attribute__((aligned(64)));
 hs_mutex* g_lock;
+// The lock runs its holder above the main thread (a priority ceiling). Its
+// holder waits on the IOP inside it (every RPC); at the main thread's priority
+// it then ran again only when the main thread next waited, up to a frame, while
+// Storm's I/O thread (raised, as on Windows) waited on the lock with a stream
+// write: four town ambience streams fell behind that way and the SPU2 looped
+// stale ring data (PORTING_LOG, 2026-11-27).
+int g_ceiling = -1;           // the priority holders run at: above the main thread (set at open)
+int g_heldDepth, g_heldPrio;  // the holder's nesting and own priority
+void audio_lock() {
+    hs_mutex_lock(g_lock);
+    if (++g_heldDepth == 1 && g_ceiling >= 0) {
+        ee_thread_status_t st;
+        int self = GetThreadId();
+        g_heldPrio = ReferThreadStatus(self, &st) >= 0 ? st.current_priority : -1;
+        if (g_heldPrio > g_ceiling) ChangeThreadPriority(self, g_ceiling);
+    }
+}
+void audio_unlock() {
+    if (--g_heldDepth == 0 && g_ceiling >= 0 && g_heldPrio > g_ceiling) ChangeThreadPriority(GetThreadId(), g_heldPrio);
+    hs_mutex_unlock(g_lock);
+}
 
 void call(int fn, uint32_t sendBytes, uint32_t recvBytes) {
     SifCallRpc(&g_client, fn, 0, g_rpc, (int)sendBytes, g_rpc, (int)recvBytes, nullptr, nullptr);
@@ -247,6 +270,9 @@ struct Voice {
     Encoder enc[2];
     int volL, volR;
     uint32_t rate;
+    bool replayed;            // filled from the replay store since its last reset
+    uint32_t keyOnMs;         // when it was last keyed on
+    bool flaggedPast;         // logged as playing past what was written
 };
 Voice g_voices[kVoices];
 bool g_hwUsed[kHwVoices];
@@ -357,7 +383,7 @@ void spu_copy(uint32_t from, uint32_t to, uint32_t bytes, uint32_t first, uint32
 // Keeps the first `frames` of a voice that was reset and filled but hasn't
 // played: returns a handle (> 0) for hs_audio_store_put, or 0.
 int hs_audio_store_take(int id, uint32_t frames) {
-    hs_mutex_lock(g_lock);
+    audio_lock();
     Voice* v = voice(id);
     int handle = 0;
     uint32_t blocks = (frames + kGroupFrames - 1) / kGroupFrames * 4;
@@ -385,7 +411,7 @@ int hs_audio_store_take(int id, uint32_t frames) {
             handle = (int)((uint32_t)e.gen << 8 | (uint32_t)slot) + 1;
         }
     }
-    hs_mutex_unlock(g_lock);
+    audio_unlock();
     return handle;
 }
 
@@ -393,7 +419,7 @@ int hs_audio_store_take(int id, uint32_t frames) {
 // (the whole buffer, as the game writes it). 0 if the entry was overwritten or
 // doesn't fit this voice: the caller loads the sound as before.
 int hs_audio_store_put(int id, int handle, uint32_t frames) {
-    hs_mutex_lock(g_lock);
+    audio_lock();
     Voice* v = voice(id);
     uint32_t h = (uint32_t)handle - 1, slot = h & 0xff;
     StoreEntry* e = handle > 0 && slot < (uint32_t)kStoreEntries ? &g_store[slot] : nullptr;
@@ -404,6 +430,7 @@ int hs_audio_store_put(int id, int handle, uint32_t frames) {
             spu_copy(e->at + (uint32_t)c * e->blocks * 16, v->ring[c], e->blocks * 16, 0, v->blocks);
         v->appended = (uint64_t)e->blocks * 28;
         v->enc[0] = v->enc[1] = Encoder{};
+        v->replayed = true;
         g_storePuts++;
         // The first 20 puts: the ring reads back as the kept blocks (flags aside).
         static int s_checks;
@@ -458,7 +485,7 @@ int hs_audio_store_put(int id, int handle, uint32_t frames) {
         }
         // The frames past the last whole group the game's write would have carried; silence either way.
     }
-    hs_mutex_unlock(g_lock);
+    audio_unlock();
     return ok;
 }
 namespace {
@@ -507,6 +534,17 @@ void poll(bool force) {
         uint32_t delta = (block + v.blocks - v.lastBlock) % v.blocks;
         v.played += (uint64_t)delta * 28;
         v.lastBlock = block;
+        // A voice sounding ring blocks nothing was written to since its stream
+        // restarted plays whatever an earlier sound left there (a stream fed
+        // too slowly loops and stutters): logged once a stream, 40 in all.
+        static int s_pastLogs;
+        if (!v.flaggedPast && v.played > v.appended + v.carried + kGroupFrames && s_pastLogs < 40) {
+            s_pastLogs++;
+            v.flaggedPast = true;
+            hs_log("audio: voice %d (%s, %d ch, ring %u frames) plays past what was written: played %u, written %u, keyed on %u ms ago",
+                   (int)(&v - g_voices), v.replayed ? "replayed" : "converted", v.channels, (unsigned)(v.blocks * 28),
+                   (unsigned)v.played, (unsigned)(v.appended + v.carried), (unsigned)(now - v.keyOnMs));
+        }
     }
 }
 
@@ -567,7 +605,7 @@ static void self_check() {
     static int16_t tone[4480];
     for (uint32_t i = 0; i < 4480; i++) tone[i] = test_tone(i);
     hs_audio_voice_append(id, tone, 4480);
-    hs_mutex_lock(g_lock);
+    audio_lock();
     Voice& v = g_voices[id];
     g_rpc[0] = v.ring[0];
     g_rpc[1] = 64 * 20;  // 80 blocks, 2240 frames
@@ -586,7 +624,7 @@ static void self_check() {
             err += (int64_t)e * e;
         }
     }
-    hs_mutex_unlock(g_lock);
+    audio_unlock();
     int snrTenths = 0;
     for (int64_t r = err ? sig / err : 1000000000; r >= 10 && snrTenths < 990; r /= 10) snrTenths += 100;  // ~dB, in steps of 10
     hs_audio_voice_play(id, 1);
@@ -633,6 +671,7 @@ int hs_audio_open(void) {
     if (g_state >= 0) return g_state;
     g_state = 0;
     g_lock = hs_mutex_create();
+    if (hs_ps2_main_priority >= 0) g_ceiling = hs_ps2_main_priority > 0 ? hs_ps2_main_priority - 1 : 0;
     if (!hs_ps2_load_iop_module()) return 0;
     for (int tries = 0; tries < 200; tries++) {
         if (SifBindRpc(&g_client, HSA_SID, 0) >= 0 && g_client.server) break;
@@ -646,8 +685,8 @@ int hs_audio_open(void) {
     hs_log("audio: IOP memory free %u KiB (largest block %u KiB)", (unsigned)(g_rpc[1] >> 10), (unsigned)(g_rpc[2] >> 10));
     g_free[0] = {kSpuBase, kStoreAt - kSpuBase};
     g_freeCount = 1;
-    hs_log("audio: SPU2 via hsaudio.irx, %u KiB of sound memory (%u KiB of it keeps sounds for replay)",
-           (unsigned)((kSpuEnd - kSpuBase) >> 10), (unsigned)(kStoreBytes >> 10));
+    hs_log("audio: SPU2 via hsaudio.irx, %u KiB of sound memory (%u KiB of it keeps sounds for replay); lock holders at priority %d",
+           (unsigned)((kSpuEnd - kSpuBase) >> 10), (unsigned)(kStoreBytes >> 10), g_ceiling);
     g_state = 1;
     self_check();
     return 1;
@@ -655,7 +694,7 @@ int hs_audio_open(void) {
 
 int hs_audio_voice_create(int channels, uint32_t capacity) {
     if (g_state != 1 || channels < 1 || channels > 2 || !capacity) return -1;
-    hs_mutex_lock(g_lock);
+    audio_lock();
     int id = -1;
     for (int i = 0; i < kVoices; i++)
         if (!g_voices[i].used) { id = i; break; }
@@ -689,12 +728,12 @@ int hs_audio_voice_create(int channels, uint32_t capacity) {
         hs_log("audio: out of hardware voices");
         id = -1;
     }
-    hs_mutex_unlock(g_lock);
+    audio_unlock();
     return id;
 }
 
 void hs_audio_voice_destroy(int id) {
-    hs_mutex_lock(g_lock);
+    audio_lock();
     if (Voice* v = voice(id)) {
         if (v->playing) key(*v, false);
         for (int c = 0; c < v->channels; c++) {
@@ -703,29 +742,31 @@ void hs_audio_voice_destroy(int id) {
         }
         *v = Voice{};
     }
-    hs_mutex_unlock(g_lock);
+    audio_unlock();
 }
 
 void hs_audio_voice_reset(int id) {
-    hs_mutex_lock(g_lock);
+    audio_lock();
     if (Voice* v = voice(id)) {
         if (v->playing) key(*v, false);
         v->playing = false;
         g_encodedResets++;
         if (v->appended > v->played) g_unplayed += (v->appended - v->played) * v->channels;
         v->appended = v->played = 0;
+        v->replayed = false;
+        v->flaggedPast = false;
         v->carried = 0;
         v->skip = 0;
         v->lastBlock = 0;
         v->enc[0] = v->enc[1] = Encoder{};
     }
-    hs_mutex_unlock(g_lock);
+    audio_unlock();
 }
 
 void hs_audio_voice_append(int id, const int16_t* frames, uint32_t count) {
-    hs_mutex_lock(g_lock);
+    audio_lock();
     Voice* v = voice(id);
-    if (!v) { hs_mutex_unlock(g_lock); return; }
+    if (!v) { audio_unlock(); return; }
     if (v->playing) poll(false);
     const int ch = v->channels;
     // Frames whose time has passed: drop up to the next group boundary at or
@@ -772,14 +813,15 @@ void hs_audio_voice_append(int id, const int16_t* frames, uint32_t count) {
         frames += (size_t)groups * kGroupFrames * ch;
         count -= groups * kGroupFrames;
     }
-    hs_mutex_unlock(g_lock);
+    audio_unlock();
 }
 
 void hs_audio_voice_play(int id, int playing) {
-    hs_mutex_lock(g_lock);
+    audio_lock();
     if (Voice* v = voice(id)) {
         if (playing && !v->playing) {
             v->playing = true;
+            v->keyOnMs = hs_ticks_ms();
             key(*v, true);
         } else if (!playing && v->playing) {
             poll(true);
@@ -787,22 +829,22 @@ void hs_audio_voice_play(int id, int playing) {
             key(*v, false);
         }
     }
-    hs_mutex_unlock(g_lock);
+    audio_unlock();
 }
 
 uint64_t hs_audio_voice_played(int id) {
-    hs_mutex_lock(g_lock);
+    audio_lock();
     uint64_t r = 0;
     if (Voice* v = voice(id)) {
         if (v->playing) poll(false);
         r = v->played;
     }
-    hs_mutex_unlock(g_lock);
+    audio_unlock();
     return r;
 }
 
 void hs_audio_voice_params(int id, int volLeft, int volRight, uint32_t rate) {
-    hs_mutex_lock(g_lock);
+    audio_lock();
     if (Voice* v = voice(id)) {
         if (v->volL != volLeft || v->volR != volRight || v->rate != rate) {
             v->volL = volLeft;
@@ -811,5 +853,5 @@ void hs_audio_voice_params(int id, int volLeft, int volRight, uint32_t rate) {
             push_params(*v);
         }
     }
-    hs_mutex_unlock(g_lock);
+    audio_unlock();
 }

@@ -1706,3 +1706,46 @@ three runs of three (every earlier run ran out in Act 4's town). Fight frame tim
 - **Not checked**: by ear. The Linux build compiles but its link was killed for memory again
   (Docker has about 7.6 GB, most of it used by other containers); the replay is off there
   (no store), so Linux behaviour is unchanged.
+
+## 2026-11-27 (evening): town ambience looped every 20 s; Storm's I/O thread above the game
+
+In short: the owner listened for the first time. The menu was right; in town, 15-20 s after
+loading, the sound looped and echoed, came right, then did it again. Four ambience streams were
+playing past what had been written to them. Storm's I/O thread unpacks them (they're compressed
+in the archive), and on the EE it ran below the game's main thread. Storm asks for it to run
+above normal, as it does on Windows, and the shim now honours that: no stream ran dry in three
+runs of 2-2.5 minutes. Town costs about 3 ms a frame for it (40 -> 43 ms).
+
+- **What was heard**: a voice whose ring isn't refilled in time sounds the old blocks still in
+  it, and the SPU2 loops the ring, so the old blocks repeat until the writes catch up. A new check
+  logs this once per stream (`audio: voice N ... plays past what was written`). Four
+  streams in the Rogue Encampment (three stereo, one mono: long effects that
+  `sound_stream_long.cpp` streams to save memory) each started about 45,000 frames ahead,
+  fell to 0 in 15-20 s and recovered; the music, stored uncompressed, never fell behind.
+  This was there from the start; the SPU2 replay change (the entry before) has nothing to do
+  with it.
+- **Measured, step by step**: Storm's read budget (`SFileSetAsyncBudget`, 256 KiB/s from
+  Fog) doesn't apply to stream reads, which are due at once; raising it changed nothing.
+  The I/O thread never waited in town; of each 5 s it spent about 0.25 s reading, 1.2 s
+  writing to the buffers and 3.3 s (wall clock) in `SCompDecompress` (Huffman + ADPCM +
+  implode, methods 0xc9).
+- **Why**: the main thread runs at EE priority 1; every thread the port starts runs at 60. With
+  no time slicing a thread at 60 runs only while the main thread waits, about a quarter of
+  the time in town, which was just about what four compressed streams need: some runs kept up,
+  most didn't. `SetThreadPriority` was a no-op.
+- **Fix** (`win32/sync.cpp`, `backend/posix/threads.cpp`, `backend/ps2/main.cpp`):
+  `SetThreadPriority` above normal raises the thread above the main thread
+  (`hs_thread_raise`: main's priority minus the level, at most 0). Only Storm asks for it.
+  The audio lock (`backend/ps2/audio.cpp`) now runs its holder at that level too: its holder
+  waits on the IOP inside it, and at 60 it then waited for the main thread to yield while
+  the I/O thread waited on the lock. Storm's `SComp.cpp` is built at -O2 with inlining, like
+  the DCC decoder (not measured on its own).
+- **After**: the I/O thread waits about 80% of the time; decompression about 0.5 s and buffer
+  writes 0.4 s of each 5 s. Town frames average 42.5-44 ms (were 40) and 36-41 of each 250
+  frames go over 50 ms (were 2-20), worst 108-137 ms. Three runs of 2-2.5 minutes in town,
+  PCSX2 restarted between them: no stream ran dry. The owner listened: it sounds right.
+- **Tried and dropped**: a higher read budget; raising only by one step from the creating
+  thread's priority (the creator was at 60, so it went to 59, still below the main thread).
+- **Not checked**: fights and other acts by ear; other threads the game would expect to
+  time-slice with the main thread (the sound thread, the decode workers) still run only while
+  it waits.
