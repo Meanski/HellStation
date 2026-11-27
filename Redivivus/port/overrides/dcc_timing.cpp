@@ -34,6 +34,20 @@ extern "C" HS_CODEC_CC int hs_FreeServerMemory(D2PoolManagerStrc*, void*, char*,
 extern bool hs_dcc_whole_clear;  // overrides/dcc_clear.cpp
 extern "C" HS_CODEC_CC void* hs_AllocServerMemory(D2PoolManagerStrc*, size_t, char*, int32_t, int32_t)
     __asm__("_ZN3Fog6Memory17AllocServerMemoryEP17D2PoolManagerStrcjPcii");
+struct D2MPQFileStrc;
+struct _OVERLAPPED;
+struct D2StormAsyncCompletionStrc;
+struct D2AsyncDataCallbackStrc;
+struct D2AsyncData_Line0x128;
+extern "C" HS_CODEC_CC int hs_orig_ERRORMANAGER_FReadFile(D2MPQFileStrc*, void*, uint32_t, uint32_t*, _OVERLAPPED*,
+                                                         D2StormAsyncCompletionStrc*, int)
+    __asm__("hs_orig__ZN3Fog6Source5SFile22ERRORMANAGER_FReadFileEP13D2MPQFileStrcPvjPjP11_OVERLAPPEDP26D2StormAsyncCompletionStrci");
+extern "C" HS_CODEC_CC D2AsyncData_Line0x128* hs_orig_STRUCT_AllocAsyncData(D2PoolManagerStrc*, char*, int32_t, uint32_t,
+                                                                           size_t, void*, D2AsyncDataCallbackStrc*, int,
+                                                                           char*, int32_t)
+    __asm__("hs_orig__ZN3Fog3Src9AsyncData31STRUCT_AllocAsyncData_Line0x128EP17D2PoolManagerStrcPcijjPvP23D2AsyncDataCallbackStrciS4_i");
+extern "C" __attribute__((__stdcall__)) uint32_t hs_SPRITECACHE_DecodeFrameByIndex(uint32_t*, size_t, void*)
+    __asm__("_ZN5D2CMP3SRC11SpriteCache30SPRITECACHE_DecodeFrameByIndexEPjjP25D2SpriteDecodeRequestStrc");
 
 namespace {
 #if defined(_EE)
@@ -84,17 +98,21 @@ uint32_t fnv(const void* p, size_t n, uint32_t h = 2166136261u) {
     for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t*)p)[i]) * 16777619u;
     return h;
 }
-bool make_key(uint32_t key[8], const uint32_t* data, int32_t readSize, int32_t start, int32_t count, const char* name) {
-    if (!name || !data || readSize <= 0 || count <= 0 || count > 64) return false;
+// The key is the sprite file's name and the frames' place in it (first frame,
+// count, bytes): archive data doesn't change, so that names the decoded
+// output, and it is known before the file is read, which lets a hit skip the
+// read (below). It was a hash of the read bytes as well (layout 1); the first
+// 64 hits are still decoded from the read bytes and compared.
+bool make_key(uint32_t key[8], int32_t readSize, int32_t start, int32_t count, const char* name) {
+    if (!name || readSize <= 0 || count <= 0 || count > 64) return false;
     key[0] = fnv(name, strlen(name));
     key[1] = (uint32_t)start;
     key[2] = (uint32_t)count;
     key[3] = (uint32_t)readSize;
-    size_t n = readSize < 64 ? (size_t)readSize : 64;
-    key[4] = fnv(data, n);
-    key[5] = fnv((const uint8_t*)data + readSize - n, n);
-    key[6] = fnv((const uint8_t*)data + readSize / 2, readSize / 2 < 32 ? 0 : 32);
-    key[7] = 1;  // layout version: output, then the direction offsets
+    key[4] = fnv(name, strlen(name), 0x811c9dc5u ^ 0x5bd1e995u);  // a second hash of the name
+    key[5] = (uint32_t)strlen(name);
+    key[6] = 0;
+    key[7] = 2;  // layout version: output, then the direction offsets; keyed by place, not bytes
     return true;
 }
 struct HitCtx { D2PoolManagerStrc* pool; void* out; uint32_t size; };
@@ -104,6 +122,24 @@ void* alloc_like_decoder(void* c, uint32_t size) {
     h->out = hs_AllocServerMemory(h->pool, size, (char*)".\\SRC\\Codec.cpp", 0x561, 0);
     return h->out;
 }
+// A sprite load the IOP cache can answer skips its archive read: the load's
+// wrap (STRUCT_AllocAsyncData, below) fetches the decoded frames first, the
+// read it then makes is skipped (ERRORMANAGER_FReadFile, below), and the
+// decode it calls takes the fetched frames. All on the loading thread, inside
+// the one synchronous call.
+struct Prefetch {
+    bool on;            // fetched frames waiting for the decode
+    int thread;
+    uint32_t key[8];
+    void* out;          // the fetched block (output, then direction offsets)
+    uint32_t size;
+    bool skipArmed;     // the next plain read of `want` bytes into a fresh buffer is skipped
+    uint32_t want;
+    void* unread;       // the buffer a skipped read left unread, and its file
+    D2MPQFileStrc* file;
+};
+Prefetch g_pre;
+unsigned g_skipped, g_skipFallback;
 unsigned g_l2Hits, g_l2Misses, g_l2Checked, g_l2Differ;
 uint64_t g_l2HitTicks, g_l2HitBytes, g_l2StoreTicks;
 }  // namespace
@@ -113,8 +149,29 @@ HS_CODEC_CC void* CODEC_DecompressAllFrames(uint32_t* pdwCompressedData, D2PoolM
                                             uint8_t* pCelHeader, D2CelDecodeStateStrc* pDecodeState, int32_t nStartFrame,
                                             int32_t nFrameCount, size_t* pnSize, char* szFileName) {
     uint32_t key[8];
-    bool keyed = pnSize && pDecodeState && make_key(key, pdwCompressedData, nReadSize, nStartFrame, nFrameCount, szFileName);
+    bool keyed = pnSize && pDecodeState && pdwCompressedData && make_key(key, nReadSize, nStartFrame, nFrameCount, szFileName);
     uint32_t* dirs = keyed ? (uint32_t*)((char*)pDecodeState + 0xc + nStartFrame * 4) : nullptr;
+    if (g_pre.on && g_pre.thread == (int)hs_thread_id()) {
+        g_pre.on = false;
+        uint32_t dirBytes = (uint32_t)nFrameCount * 4;
+        if (keyed && !memcmp(key, g_pre.key, sizeof key) && g_pre.size > dirBytes) {
+            uint32_t outBytes = g_pre.size - dirBytes;
+            memcpy(dirs, (uint8_t*)g_pre.out + outBytes, dirBytes);
+            *pnSize = outBytes;
+            g_l2Hits++;
+            g_pre.unread = nullptr;
+            if (++g_skipped % 1024 == 0)
+                hs_log("dcc cache: %u sprite loads answered without reading the archive (%u read after all)", g_skipped,
+                       g_skipFallback);
+            return g_pre.out;
+        }
+        hs_FreeServerMemory(pMemory, g_pre.out, (char*)"dcc_timing.cpp", __LINE__, 0);
+    }
+    if (g_pre.unread && g_pre.unread == pdwCompressedData) {  // skipped, but not answered: read it now
+        g_pre.unread = nullptr;
+        g_skipFallback++;
+        hs_orig_ERRORMANAGER_FReadFile(g_pre.file, pdwCompressedData, (uint32_t)nReadSize, nullptr, nullptr, nullptr, 0);
+    }
     static unsigned checkLimit = 64;
     if (keyed) {
         HitCtx hit = {pMemory, nullptr, 0};
@@ -236,3 +293,66 @@ HS_CODEC_CC void* CODEC_DecompressAllFrames(uint32_t* pdwCompressedData, D2PoolM
     return r;
 }
 }  // namespace D2CMP::SRC::Codec
+
+// The two wraps of the read skip (see Prefetch above).
+namespace Fog::Src::AsyncData {
+HS_CODEC_CC D2AsyncData_Line0x128* STRUCT_AllocAsyncData_Line0x128(D2PoolManagerStrc* pMemory, char* szText1, int32_t bAsync,
+                                                                  uint32_t nFileOffset, size_t nReadSize, void* pReadBuffer,
+                                                                  D2AsyncDataCallbackStrc* pCallback, int nPriority,
+                                                                  char* szText2, int32_t nLine) {
+    void* pfn = nullptr;
+    if (pCallback) memcpy(&pfn, pCallback, sizeof pfn);
+    // A synchronous sprite load (the game's whole-direction decode request),
+    // once the first 64 cache hits have been checked against fresh decodes.
+    if (!bAsync && !pReadBuffer && (int)nReadSize > 0 && pfn == (void*)&hs_SPRITECACHE_DecodeFrameByIndex &&
+        g_l2Checked >= 64 && g_l2Differ == 0 && !g_pre.on) {
+        uint8_t* celHeader;
+        int32_t start, count;
+        memcpy(&celHeader, (char*)pCallback + 0x04, sizeof celHeader);
+        memcpy(&start, (char*)pCallback + 0x0c, sizeof start);
+        memcpy(&count, (char*)pCallback + 0x10, sizeof count);
+        uint32_t key[8];
+        if (celHeader && make_key(key, (int32_t)nReadSize, start, count, (char*)celHeader + 0xa0)) {
+            HitCtx hit = {pMemory, nullptr, 0};
+            int got = hs_l2_fetch(key, alloc_like_decoder, &hit);
+            if (got == 1 && hit.size > (uint32_t)count * 4) {
+                g_pre.on = true;
+                g_pre.thread = (int)hs_thread_id();
+                memcpy(g_pre.key, key, sizeof key);
+                g_pre.out = hit.out;
+                g_pre.size = hit.size;
+                g_pre.skipArmed = true;
+                g_pre.want = (uint32_t)nReadSize;
+            } else if (got != 0 && hit.out) {
+                hs_FreeServerMemory(pMemory, hit.out, (char*)"dcc_timing.cpp", __LINE__, 0);
+            }
+        }
+    }
+    D2AsyncData_Line0x128* r = hs_orig_STRUCT_AllocAsyncData(pMemory, szText1, bAsync, nFileOffset, nReadSize, pReadBuffer,
+                                                              pCallback, nPriority, szText2, nLine);
+    if (g_pre.on && g_pre.thread == (int)hs_thread_id()) {  // the decode never came: give the frames back
+        g_pre.on = false;
+        hs_FreeServerMemory(pMemory, g_pre.out, (char*)"dcc_timing.cpp", __LINE__, 0);
+    }
+    g_pre.skipArmed = false;
+    g_pre.unread = nullptr;
+    return r;
+}
+}  // namespace Fog::Src::AsyncData
+
+namespace Fog::Source::SFile {
+HS_CODEC_CC int ERRORMANAGER_FReadFile(D2MPQFileStrc* pFileHandle, void* pOutputBuffer, uint32_t nBytesToRead,
+                                       uint32_t* pBytesRead, _OVERLAPPED* lpOverlapped, D2StormAsyncCompletionStrc* pCompletion,
+                                       int dwReadFlags) {
+    if (g_pre.skipArmed && g_pre.thread == (int)hs_thread_id() && !lpOverlapped && pOutputBuffer &&
+        nBytesToRead == g_pre.want) {
+        g_pre.skipArmed = false;
+        g_pre.unread = pOutputBuffer;
+        g_pre.file = pFileHandle;
+        if (pBytesRead) memcpy(pBytesRead, &nBytesToRead, sizeof nBytesToRead);
+        return 1;
+    }
+    return hs_orig_ERRORMANAGER_FReadFile(pFileHandle, pOutputBuffer, nBytesToRead, pBytesRead, lpOverlapped, pCompletion,
+                                          dwReadFlags);
+}
+}  // namespace Fog::Source::SFile

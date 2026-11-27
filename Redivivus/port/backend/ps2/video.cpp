@@ -137,6 +137,7 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
                (unsigned)b.allReadKiB);
         hs_log("  waits by all threads: %u ms (%u); sleeps and yields by all threads: %u ms (%u)", (unsigned)b.allWaitMs,
                (unsigned)b.allWaits, (unsigned)b.allSleepMs, (unsigned)b.allSleeps);
+        hs_block_sites_report();
         worst = slow = 0;
         windowStart = now;
     }

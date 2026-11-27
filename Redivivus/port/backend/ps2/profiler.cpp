@@ -107,6 +107,13 @@ void watchdog(void*) {
         if (hs_ps2_frame_no() == last) {
             hs_log("prof: no frame for 4 s (frame %u): samples since the last report", (unsigned)last);
             hs_prof_report(last);
+            // Every thread's state: 1 run, 2 ready, 4 wait (wait type 1 sleep, 2 semaphore), 8 suspended.
+            for (int id = 1; id < 64; id++) {
+                ee_thread_status_t st;
+                if (ReferThreadStatus(id, &st) < 0) continue;
+                hs_log("prof: thread %d status %d wait %d priority %d entry %08x wakeups %d", id, st.status, st.waitType,
+                       st.current_priority, (unsigned)(uintptr_t)st.func, st.wakeupCount);
+            }
         }
         last = hs_ps2_frame_no();
     }

@@ -27,3 +27,28 @@ void hs_block_stats_take(hs_block_stats* out) {
     *out = g_stats;
     g_stats = hs_block_stats();
 }
+
+// The main thread's waits by the game's call site (return address of the
+// Wait* call), for the frame report: what the main thread waits on.
+namespace {
+struct WaitSite { uint32_t ra, ms, n; };
+WaitSite g_sites[64];
+}  // namespace
+void hs_block_note_site(void* ra, uint32_t ms) {
+    if (!g_mainTid || GetCurrentThreadId() != g_mainTid) return;
+    uint32_t a = (uint32_t)(uintptr_t)ra;
+    for (WaitSite& w : g_sites)
+        if (w.ra == a || !w.n) { w.ra = a; w.ms += ms; w.n++; return; }
+}
+void hs_block_sites_report(void) {
+    for (int k = 0; k < 5; k++) {
+        int best = -1;
+        for (int i = 0; i < 64; i++)
+            if (g_sites[i].n && (best < 0 || g_sites[i].ms > g_sites[best].ms)) best = i;
+        if (best < 0 || !g_sites[best].ms) break;
+        hs_log("  main thread waits from %08x: %u ms (%u)", (unsigned)g_sites[best].ra, (unsigned)g_sites[best].ms,
+               (unsigned)g_sites[best].n);
+        g_sites[best].ms = 0;
+    }
+    for (WaitSite& w : g_sites) w = WaitSite();
+}

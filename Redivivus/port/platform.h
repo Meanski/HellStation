@@ -87,7 +87,9 @@ typedef struct hs_block_stats {
     uint32_t allWaitMs, allWaits, allSleepMs, allSleeps;  // waits and sleeps, by every thread
 } hs_block_stats;
 void hs_mark_main_thread(void);                         // the calling thread is the game's main thread
-void hs_block_note(int kind, uint32_t ms, uint32_t n);  // kind 0 read (n bytes), 1 wait, 2 sleep; main thread only
+void hs_block_note(int kind, uint32_t ms, uint32_t n);
+void hs_block_note_site(void* ra, uint32_t ms);  // a main-thread wait, by call site
+void hs_block_sites_report(void);                // logs the top sites and starts over  // kind 0 read (n bytes), 1 wait, 2 sleep; main thread only
 void hs_block_stats_take(hs_block_stats* out);          // and reset
 int64_t  hs_time_now(void);           // seconds since 1970, UTC
 

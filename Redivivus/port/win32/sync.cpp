@@ -203,11 +203,17 @@ DWORD WINAPI WaitForSingleObject(HANDLE h, DWORD timeout) {
         static std::atomic<int> n{0};
         if (n++ < 40) hs_log("WaitForSingleObject(%p, %lu) thread %lu", h, (unsigned long)timeout, (unsigned long)GetCurrentThreadId());
     }
-    return wait_objects(1, &h, FALSE, timeout);
+    uint32_t t0 = hs_ticks_ms();
+    DWORD r = wait_objects(1, &h, FALSE, timeout);
+    hs_block_note_site(__builtin_return_address(0), hs_ticks_ms() - t0);
+    return r;
 }
 DWORD WINAPI WaitForSingleObjectEx(HANDLE h, DWORD timeout, BOOL) { return wait_objects(1, &h, FALSE, timeout); }
 DWORD WINAPI WaitForMultipleObjects(DWORD n, const HANDLE* hs, BOOL all, DWORD timeout) {
-    return wait_objects(n, hs, all, timeout);
+    uint32_t t0 = hs_ticks_ms();
+    DWORD r = wait_objects(n, hs, all, timeout);
+    hs_block_note_site(__builtin_return_address(0), hs_ticks_ms() - t0);
+    return r;
 }
 
 // ---- Critical sections -----------------------------------------------------------

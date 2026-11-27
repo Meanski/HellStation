@@ -1749,3 +1749,40 @@ runs of 2-2.5 minutes. Town costs about 3 ms a frame for it (40 -> 43 ms).
 - **Not checked**: fights and other acts by ear; other threads the game would expect to
   time-slice with the main thread (the sound thread, the decode workers) still run only while
   it waits.
+
+## 2026-11-27 (night): the fight's waits: wake-ups, and sprite loads that skip the archive
+
+In short: in a slow fight the main thread mostly waits on Storm's I/O thread for synchronous
+archive reads of spell and state overlays (Holy Freeze, poison, Might, Poison Nova) that the
+2 MB sprite cache keeps dropping. Two fixes that make each of those cheaper: thread waits now
+wake at once instead of polling every 2 ms, and a sprite load the IOP's decode cache can answer
+no longer reads the archive at all. Whole-fight frame times can't show them: the hunt varies too
+much run to run (the worst window was 204 ms a frame in the baseline, 294 and 843 ms in later
+runs, each with different packs). A repeatable fight benchmark is next.
+
+- **Where the main thread waits** (new: the frame report names the top `WaitFor*` call sites):
+  in the slow window 24 of 27 s at `SFileReadFileEx2` (`SFile.cpp:4850`: a synchronous read
+  queued to Storm's I/O thread), 2.5 s in `ASYNCDATA_Free` (freeing a load still in flight).
+  By file, over 15 s: `HolyFreeze.dcc` read 69 times (3 MB), `rabies.dcc` 70, `painwormcurse.dcc`
+  74, `blade_shield.dcc` 70, `AuraMightFront/Back.dcc` 69 each: overlays drawn on many units every
+  frame, evicted and loaded again. The game reads only the direction it needs (checked, not a
+  whole-file read).
+- **Waits polled** (`backend/posix/threads.cpp`): on the EE a wait slept 2 ms at a time and
+  `hs_cond_broadcast` did nothing, so a woken thread noticed at its next poll. Baseline slow
+  window: 9,956 waits, 23.3 s (2.3 ms each). Now a waiter sleeps (`SleepThread`) until a
+  broadcast wakes it (`WakeupThread`); timeouts come from one timekeeper thread at priority 0
+  that wakes each millisecond. A first version set a kernel alarm per wait, about 80 a second:
+  the 64 alarms ran out within a minute and every thread slept for good (one 210 s freeze, one
+  for the rest of the run; the profiler's watchdog now dumps every thread's state). The
+  timekeeper version ran four whole fights and a town run without a freeze. Normal fight
+  windows: 19,000 waits cost 0.3-0.6 s.
+- **Sprite loads skip the archive on a cache hit** (`overrides/dcc_timing.cpp`, wraps on Fog's
+  `STRUCT_AllocAsyncData_Line0x128` and `ERRORMANAGER_FReadFile`): the IOP decode cache's key
+  hashed the read bytes, so a hit still paid the whole read and decompression (a sync read queued
+  to the I/O thread, 2-5 ms). It is now keyed by file name, first frame, frame count and size,
+  known before the read: the load's wrap fetches first, the read is skipped, the decode takes
+  the fetched frames. Switched on after the first 64 hits matched fresh decodes. One fight:
+  25,600 loads answered without a read, none read after all.
+- **Still slow**: loads the cache doesn't answer (a Poison Nova pack: `poisonNova.dcc` read 131
+  times in 15 s), the IOP copy of a hit (2.2 ms for 25 KiB), decodes (11-12 ms each). Town is
+  unchanged (43 ms a frame, no sound stream ran dry).

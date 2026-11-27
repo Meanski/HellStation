@@ -26,7 +26,14 @@
 #include <kernel.h>
 #include <unistd.h>
 struct hs_mutex { volatile int owner; int depth; };
-struct hs_cond { int unused; };
+// A condition is the list of threads waiting on it; a waiter sleeps
+// (SleepThread) until a broadcast wakes it (WakeupThread) or its timeout's
+// alarm does. Waiting used to be polling in 2 ms sleeps with the broadcast a
+// no-op: a woken thread noticed only at its next poll, and a busy fight's
+// main thread waits on other threads about 150 times a frame (PORTING_LOG,
+// 2026-11-27, "the waits").
+constexpr int kCondWaiters = 32;
+struct hs_cond { int waiters[kCondWaiters]; int n; };
 
 static int self_id() { return GetThreadId() + 1; }  // 0 means "free"
 
@@ -47,21 +54,106 @@ void hs_mutex_unlock(hs_mutex* m) {
     if (--m->depth == 0) __sync_lock_test_and_set(&m->owner, 0);
 }
 
-hs_cond* hs_cond_create(void) { return new hs_cond{0}; }
+hs_cond* hs_cond_create(void) { return new hs_cond{}; }
 void hs_cond_destroy(hs_cond* c) { delete c; }
-// Callers re-check their condition after every return (spurious wake-ups are
-// part of the contract), so a wait is: release, sleep a slice, re-acquire.
-int hs_cond_wait(hs_cond*, hs_mutex* m, uint32_t timeoutMs) {
+
+namespace {
+// Timeouts: one timekeeper thread, above every game thread, wakes each
+// millisecond and wakes the sleepers whose deadline has passed. (An alarm per
+// wait, about 80 a second in a fight, ran the kernel's 64 alarms out within a
+// minute: every thread then slept for good.) Slots are claimed and read with
+// interrupts off; the timekeeper runs only this.
+constexpr int kSleepers = 32;
+struct Sleeper { volatile int thread; volatile uint32_t deadline; volatile int fired; };
+Sleeper g_sleepers[kSleepers];
+uint8_t g_keeperStack[4096] __attribute__((aligned(16)));
+void timekeeper(void*) {
+    for (;;) {
+        usleep(1000);
+        uint32_t now = hs_ticks_ms();
+        int wake[kSleepers], n = 0;
+        DIntr();
+        for (Sleeper& s : g_sleepers)
+            if (s.thread && !s.fired && (int32_t)(now - s.deadline) >= 0) {
+                s.fired = 1;
+                wake[n++] = s.thread;
+            }
+        EIntr();
+        for (int i = 0; i < n; i++) WakeupThread(wake[i]);
+    }
+}
+void start_timekeeper() {
+    static volatile int started;
+    if (started || __sync_lock_test_and_set(&started, 1)) return;
+    ee_thread_t t = {};
+    t.func = (void*)timekeeper;
+    t.stack = g_keeperStack;
+    t.stack_size = sizeof g_keeperStack;
+    t.gp_reg = &_gp;
+    t.initial_priority = 0;
+    int id = CreateThread(&t);
+    if (id >= 0) StartThread(id, nullptr);
+}
+int claim_sleeper(int self, uint32_t deadline) {
+    DIntr();
+    for (int i = 0; i < kSleepers; i++)
+        if (!g_sleepers[i].thread) {
+            g_sleepers[i].fired = 0;
+            g_sleepers[i].deadline = deadline;
+            g_sleepers[i].thread = self;
+            EIntr();
+            return i;
+        }
+    EIntr();
+    return -1;
+}
+}  // namespace
+
+// Callers hold `m` and re-check their condition after every return (spurious
+// wake-ups are part of the contract). Broadcasts are made holding `m` too, so
+// the waiter list needs no lock of its own. A wake-up that arrives between
+// releasing `m` and sleeping is counted by the kernel, so SleepThread returns
+// at once: none is lost.
+int hs_cond_wait(hs_cond* c, hs_mutex* m, uint32_t timeoutMs) {
     int depth = m->depth;
+    if (!timeoutMs) {
+        m->depth = 1;
+        hs_mutex_unlock(m);
+        RotateThreadReadyQueue(0);
+        hs_mutex_lock(m);
+        m->depth = depth;
+        return 1;
+    }
+    start_timekeeper();
+    int self = GetThreadId();
+    int slot = c->n < kCondWaiters ? claim_sleeper(self, hs_ticks_ms() + timeoutMs) : -1;
+    if (slot >= 0) c->waiters[c->n++] = self;
     m->depth = 1;
     hs_mutex_unlock(m);
-    uint32_t slice = timeoutMs < 2 ? timeoutMs : 2;
-    if (slice) usleep(slice * 1000); else RotateThreadReadyQueue(0);
+    int fired = 0;
+    if (slot >= 0) {
+        SleepThread();
+        DIntr();
+        fired = g_sleepers[slot].fired;
+        g_sleepers[slot].thread = 0;
+        EIntr();
+        CancelWakeupThread(self);  // a broadcast and the timekeeper can both have woken it
+    } else {
+        usleep(2000);  // no slot (never seen): poll, as before
+    }
     hs_mutex_lock(m);
     m->depth = depth;
-    return timeoutMs != 0xFFFFFFFFu && timeoutMs <= 2;
+    if (slot >= 0)
+        for (int i = 0; i < c->n; i++)
+            if (c->waiters[i] == self) {
+                c->waiters[i] = c->waiters[--c->n];
+                break;
+            }
+    return fired;
 }
-void hs_cond_broadcast(hs_cond*) {}
+void hs_cond_broadcast(hs_cond* c) {
+    for (int i = 0; i < c->n; i++) WakeupThread(c->waiters[i]);
+}
 }  // extern "C"
 #else
 struct hs_mutex { pthread_mutex_t m; };

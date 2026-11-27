@@ -106,6 +106,8 @@ set(HS_PORT_OVERRIDES
 # Redivivus/port/overrides/, which calls hs_orig_<symbol>.
 # Format: module|source file (tree-relative)|symbol
 set(HS_PORT_WRAPS
+    "Fog|Source/Fog/Src/AsyncData.cpp|_ZN3Fog3Src9AsyncData31STRUCT_AllocAsyncData_Line0x128EP17D2PoolManagerStrcPcijjPvP23D2AsyncDataCallbackStrciS4_i"
+    "Fog|Source/Fog/Source/SFile.cpp|_ZN3Fog6Source5SFile22ERRORMANAGER_FReadFileEP13D2MPQFileStrcPvjPjP11_OVERLAPPEDP26D2StormAsyncCompletionStrci"
     "Storm|3rdparty/Storm/Source/SMem.cpp|_ZN5Storm6Source4SMem9SMemAllocEjPcjj"
     "Storm|3rdparty/Storm/Source/SMem.cpp|_ZN5Storm6Source4SMem8SMemFreeEPvPcim"
     "Storm|3rdparty/Storm/Source/SMem.cpp|_ZN5Storm6Source4SMem11SMemReAllocEPjjPcij"
