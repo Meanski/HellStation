@@ -36,6 +36,18 @@ renderer, DualShock 2 input, and a build tuned for the EE.
 > disc takes about 12 s into town, and fights outside town slow down in big packs. The
 > numbers are below and in the [dev log](PORTING_LOG.md).
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/devlog/2026-11-29-main-menu.png" alt="The Lord of Destruction main menu on the PS2, with the pad's Select prompt beside Single Player"></td>
+    <td width="50%"><img src="docs/devlog/2026-11-29-rogue-encampment.png" alt="A level 96 Sorceress in the Rogue Encampment on the PS2"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>The main menu, with the controller's prompts drawn in the game's own style</sub></td>
+    <td align="center"><sub>In game: the Rogue Encampment, retail 32 MB</sub></td>
+  </tr>
+</table>
+<p align="center"><sub>Captured in PCSX2 on 2026-11-29. More in the <a href="PORTING_LOG.md">dev log</a>.</sub></p>
+
 ## Status
 
 | | Where it stands |

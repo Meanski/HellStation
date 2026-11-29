@@ -1894,3 +1894,10 @@ failures came 1 in 3-5 runs), and the normal build's `pcsx2.log` has no TLB miss
   logged with a backtrace before anything is allocated for it.
 - **The main thread's stack** is now painted and reported (`main thread stack: deepest use`):
   39 KiB of 128 through the route, so it isn't near the heap below it.
+
+## 2026-11-29: README screenshots
+
+In short: two captures of the current build for the README, cropped to the game's picture:
+`docs/devlog/2026-11-29-main-menu.png` (the LoD main menu with the pad's `✕ Select` prompt) and
+`docs/devlog/2026-11-29-rogue-encampment.png` (the owner's level 96 Sorceress in the Rogue
+Encampment, retail heap). PCSX2 window captures, scaled to 1280 wide.
