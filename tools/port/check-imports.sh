@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Fail if the port binary imports a host symbol not in docs/port/host-imports.txt
-# (C++ runtime, SDL and pthread symbols are always allowed).
+# (C++ runtime, SDL and pthread symbols are always allowed; so are the port's own
+# weak hs_ hooks, which one backend defines and the others leave null).
 #   tools/port/check-imports.sh [binary]   (run inside tools/port/linux-i386.sh)
 set -euo pipefail
 BIN=${1:-build-linux/d2}
 allowed=$(grep -v '^#' docs/port/host-imports.txt | tr ' ' '\n' | grep -v '^$' | sort -u)
-bad=$(i686-linux-gnu-nm -D --undefined-only "$BIN" | awk '{print $NF}' | sed 's/@.*//' | sort -u |
+bad=$(i686-linux-gnu-nm -D --undefined-only "$BIN" | awk '!($(NF-1) == "w" && $NF ~ /^hs_/) {print $NF}' | sed 's/@.*//' | sort -u |
   grep -vE '^(_Z|__cxa|_Unwind|__gxx|__|SDL_|pthread_)' | comm -23 - <(echo "$allowed") || true)
 if [ -n "$bad" ]; then
   echo "check-imports: host symbols bound without review (likely Win32 names the shim must define):" >&2
