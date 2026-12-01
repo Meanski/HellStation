@@ -161,8 +161,12 @@ void Controller::update(const PadState& hardware, int* x, int* y, int frameW, in
     if (pad.connected && group != Bindings::kWorld) {
         constexpr int kNav = 64;
         int ax = pad.lx < 0 ? -pad.lx : pad.lx, ay = pad.ly < 0 ? -pad.ly : pad.ly;
-        if (ax >= kNav || ay >= kNav) buttons |= ax > ay ? (pad.lx < 0 ? kPadLeft : kPadRight)
-                                                          : (pad.ly < 0 ? kPadUp : kPadDown);
+        uint32_t dir = ax >= kNav || ay >= kNav ? (ax > ay ? (pad.lx < 0 ? kPadLeft : kPadRight)
+                                                             : (pad.ly < 0 ? kPadUp : kPadDown)) : 0u;
+        stickNav_ = dir && !(buttons & dir);  // the stick alone: panels hop cell by cell
+        buttons |= dir;
+    } else {
+        stickNav_ = false;
     }
     // A button still held across a change of group (the press that opened a panel) is
     // not a new press in the new group: only buttons pressed since count.

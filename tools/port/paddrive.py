@@ -118,7 +118,12 @@ elif cmd == "npc":
     face(dx, dy); print("target:", last_target())
     press("cross"); wait_frames(120)
     press("cross"); wait_frames(40)    # skip the speech, if any
-    press("circle"); wait_frames(40)   # leave the menu (selects Cancel)
+    # Leave: circle chooses Cancel, once per menu level (an NPC already met has no
+    # speech to skip, so the second cross opened his topics: two levels to back out of).
+    for _ in range(3):
+        ctx = [l for l in log().splitlines() if l.startswith("pad: context")]
+        if not ctx or not ctx[-1].endswith("-> npcdialog"): break
+        press("circle"); wait_frames(40)
     print("\n".join(l for l in log().splitlines()[-400:] if l.startswith("pad: context")))
 elif cmd == "stash":
     dx, dy = walk_to("object", 267, near=12)

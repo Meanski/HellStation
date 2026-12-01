@@ -23,6 +23,7 @@
 //                row; the three tab buttons down the right edge (INPUT_SkillTreeLeftClick).
 //   Vendor tabs  Inv's gaNpcShopTabs (nHasItems) and CurrentInventoryPage, globalized; the
 //                tab strip INPUT_InventoryLeftClick tests (0x50 wide, y H-0x1df..H-0x1c1).
+//   Stat buttons ui.cpp's gaStatScreenButtons[4] (globalized), as INPUT_StatScreenMouseDown tests them.
 //   Waypoints    nine rows 280x30 at x 17, y 60 + 36 i (gaWaypointRowLayout as
 //                WAYPOINT_GetWaypointIndexFromMouse reads it), tabs along the top (y < 30:
 //                64 px wide in an expansion game, 80 in classic; WAYPOINT_GetActIndexFromMouse).
@@ -68,6 +69,8 @@ extern uint8_t hs_cp_shop_buttons[4][0x14] __asm__("hs_D2Client_gaNpcShopButtons
 extern int32_t hs_cp_shop_button_count[2] __asm__("hs_D2Client_gaNpcShopButtonTable");
 extern int32_t hs_cp_shop_button_x[16] __asm__("hs_D2Client_NPCButtonArray");
 extern uint32_t hs_cp_shop_button_set __asm__("hs_D2Client_CurrentNpcButtonSelection");
+extern uint8_t hs_cp_stat_buttons[4][14] __asm__("hs_D2Client_gaStatScreenButtons");  // D2StatScreenButtonStrc: nX, nY, bHitTest, nStatId (u16)
+__stdcall int32_t hs_cp_stat(void* unit, uint32_t stat, uint16_t layer) __asm__("_ZN8D2Common5Stats7StatsEx18SERVER_GetUnitStatEP10D2UnitStrcjt");
 }
 
 namespace {
@@ -220,6 +223,18 @@ extern "C" int hs_game_panel_targets(hs_panel_view* v, hs_panel_target* out, int
             int top = base - kTabTop[t], bottom = t == 0 ? hs_cp_screen_h - kTabBottom[0] : base - kTabBottom[t];
             hs_panel_target* p = o.add(HS_PT_TAB, right - 0x58, top, 0x58, bottom - top);
             if (p) { p->value = t + 1; p->cx = t + 1 == hs_cp_tree_tab; }
+        }
+    }
+
+    // The character panel's four "+" buttons, there only with stat points to spend
+    // (UNITSTAT_statpts, 4): the rects INPUT_StatScreenMouseDown / MouseUp test, 0x28 wide
+    // from gnPanelOffsetX + nX, y from nY + H - 0x1f6 to nY + H - 0x1e0.
+    if (open(HS_PANEL_CHARSTAT) && hs_cp_stat(player, 4, 0) > 0) {
+        for (int i = 0; i < 4; i++) {
+            const uint8_t* e = hs_cp_stat_buttons[i];
+            int x = hs_cp_panel_x + field<int32_t>(e, 0), y = hs_cp_panel_y + hs_cp_screen_h + field<int32_t>(e, 4) - 0x1f6;
+            hs_panel_target* p = o.add(HS_PT_BUTTON, x + 1, y + 1, 0x27, 0x15);
+            if (p) { p->value = HS_PB_STAT + i; p->cx = i; p->cy = field<uint16_t>(e, 12); }
         }
     }
 

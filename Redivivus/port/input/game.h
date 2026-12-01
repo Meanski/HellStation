@@ -106,6 +106,8 @@ typedef struct hs_overlay {
     uint32_t slot_buttons[HS_PAD_SLOTS];  // the buttons that use each hotkey slot
 } hs_overlay;
 void hs_game_set_overlay(const hs_overlay* overlay);
+// Unspent stat and skill points (0 outside a game).
+void hs_game_points(int* stat, int* skill);
 
 // ---- In game: the world (overrides/controller_world.cpp) ----------------------------------
 enum hs_world_kind { HS_WK_HOSTILE = 1, HS_WK_NPC, HS_WK_OBJECT, HS_WK_ITEM, HS_WK_WARP };
@@ -121,6 +123,7 @@ typedef struct hs_world_view {
     int px, py;      // the player's feet, frame pixels
     int town;
     int screen_w, screen_h;
+    int stat_points, skill_points;  // unspent, from a level gained
 } hs_world_view;
 // The units the player could select now, near enough to be on screen; returns how many.
 int hs_game_world(hs_world_view* view, hs_world_unit* out, int max);
@@ -156,7 +159,9 @@ enum hs_target_kind {
     HS_PT_ROW,       // a list row (the waypoints; value: its index)
     HS_PT_BUTTON,    // a panel's button (value: hs_panel_button)
 };
-enum hs_panel_button { HS_PB_TRANSMUTE = 1, HS_PB_SHOP = 2 };  // HS_PB_SHOP + i: a vendor button, cy its action (1 repair all, 4 repair)
+// HS_PB_SHOP + i: a vendor button, cy its action (1 repair all, 4 repair).
+// HS_PB_STAT + i: the character panel's "+" buttons, cy the stat (0 strength, 1 energy, 2 dexterity, 3 vitality).
+enum hs_panel_button { HS_PB_TRANSMUTE = 1, HS_PB_SHOP = 2, HS_PB_STAT = 16 };
 typedef struct hs_panel_target {
     int kind, x, y, w, h;  // top-left rect, frame pixels
     int grid, cx, cy, value;

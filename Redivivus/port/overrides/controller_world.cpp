@@ -66,6 +66,7 @@ __stdcall int32_t hs_cw_monster_dead(void* unit) __asm__("_ZN8D2Common8Monsters8
 __fastcall void* hs_cw_monstats(int32_t id) __asm__("_ZN8D2Common8DATATBLS11MonsterTbls20TXT_MonStats_GetLineEi");
 __fastcall void* hs_cw_skill_by_id(void* unit, int32_t skill, int32_t owner) __asm__("_ZN8D2Common6Skills20GetSkillByIdAndOwnerEP10D2UnitStrcji");
 __stdcall void hs_cw_belt_rect(int32_t index, int32_t hires, int32_t* rect, int32_t box) __asm__("_ZN8D2Common8DATATBLS9BeltsTbls22GetInvRectFromBeltsTxtEiiPii");
+__stdcall int32_t hs_cw_stat(void* unit, uint32_t stat, uint16_t layer) __asm__("_ZN8D2Common5Stats7StatsEx18SERVER_GetUnitStatEP10D2UnitStrcjt");
 __stdcall void* hs_cw_belt_item(void* inventory, uint32_t slot) __asm__("_ZN8D2Common9INVENTORY9Inventory27INVENTORY_GetItemInBeltSlotEP15D2InventoryStrcj");
 // Skills (D2Client/UI/SpellSel.cpp, UI/Panel.cpp)
 __fastcall void hs_cw_activate_slot(int32_t slot) __asm__("_ZN8D2Client2UI8SpellSel26SPELLSEL_ActivateSkillSlotEi");
@@ -126,6 +127,7 @@ extern "C" int hs_game_world(hs_world_view* v, hs_world_unit* out, int max) {
     v->town = hs_cw_in_town(room) != 0;
     v->screen_w = hs_cw_screen_w;
     v->screen_h = hs_cw_screen_h;
+    hs_game_points(&v->stat_points, &v->skill_points);
     void** rooms = nullptr;
     int count = 0;
     hs_cw_adjacent(room, &rooms, &count);
@@ -181,6 +183,13 @@ extern "C" int hs_game_world(hs_world_view* v, hs_world_unit* out, int max) {
         s_logged++;
     }
     return n < max ? n : max;
+}
+
+// UNITSTAT_statpts (4) and UNITSTAT_newskills (5).
+extern "C" void hs_game_points(int* stat, int* skill) {
+    void* player = hs_cw_player();
+    *stat = player ? hs_cw_stat(player, 4, 0) : 0;
+    *skill = player ? hs_cw_stat(player, 5, 0) : 0;
 }
 
 extern "C" void hs_game_set_pad_select(int on, int type, int guid) {

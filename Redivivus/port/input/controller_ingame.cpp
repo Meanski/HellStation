@@ -357,7 +357,11 @@ void Controller::world(const PadState& pad, int* x, int* y) {
     if (actions_.hit(kActSwapWeapons)) key('W');
     if (actions_.hit(kActToggleRun)) key('R');
     if (actions_.hit(kActGameMenu)) key(kVkEscape);
-    if (actions_.hit(kActPanels)) { key('I'); key('C'); }
+    // Select: the inventory and character panels; with only skill points to spend, the skill tree.
+    if (actions_.hit(kActPanels)) {
+        if (v.skill_points > 0 && v.stat_points <= 0) key('T');
+        else { key('I'); key('C'); }
+    }
     if (actions_.hit(kActAssign)) {
         // The game's skill list for the right hand: a click on its skill icon.
         int ix = W - 0xA5 + 24, iy = H - 24;
@@ -381,6 +385,13 @@ void Controller::world(const PadState& pad, int* x, int* y) {
         if (bw > 0 && bh > 0) mark(kBeltButtons[i], bx + bw / 2, by + 1, "", 0, !has);
     }
     mark(kPadCross, 0x75 + 41, H - 41, "");
+    // Points to spend: Select beside the game's own level-up buttons (640x480: the stat
+    // button at x 0x29..0x49, the skill button at W-0x49..W-0x28, y H-0x8b..H-0x66;
+    // UI_IsMouseOnStatButton / UI_IsMouseOnSkillButton).
+    if (W < 800) {
+        if (v.stat_points > 0) mark(kPadSelect, 0x49 + 26, H - 0x79, "");
+        else if (v.skill_points > 0) mark(kPadSelect, W - 0x49 - 26, H - 0x79, "");
+    }
     bool l1 = (pad.buttons & kPadL1) != 0;
     if (trayFrames_ > 0) trayFrames_--;
     if (l1 || trayFrames_ > 0) {
@@ -491,9 +502,12 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
     }
     if (f < 0 && n > 0) {
         // Default: the popup's first icon, the first waypoint, the first skill, the bag's first item.
+        // With stat points to spend, the character panel's first "+" button.
+        for (int i = 0; i < n && f < 0; i++)
+            if (t[i].kind == HS_PT_BUTTON && t[i].value == HS_PB_STAT) f = i;
         int want[] = {popup ? HS_PT_ICON : 0, waypoint ? HS_PT_ROW : 0, HS_PT_ITEM, HS_PT_NODE, HS_PT_CELL, HS_PT_BODY, HS_PT_TAB};
         for (int k : want) {
-            if (!k) continue;
+            if (!k || f >= 0) continue;
             for (int i = 0; i < n; i++) {
                 if (t[i].kind != k) continue;
                 if (k == HS_PT_ITEM && t[i].grid != HS_GRID_INVENTORY && f >= 0) continue;
@@ -519,6 +533,11 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
         long fx = t[f].x + t[f].w / 2, fy = t[f].y + t[f].h / 2;
         int pick = -1;
         long pickScore = 0;
+        // The D-pad hops from thing to thing (items, slots, buttons) and takes an empty
+        // cell only when nothing else lies that way; the left stick, or a hand holding
+        // an item, goes cell by cell.
+        bool things = !stickNav_ && !v.holding;
+        bool pickCell = false;
         for (int i = 0; i < n; i++) {
             if (i == f) continue;
             const hs_panel_target& c = t[i];
@@ -531,10 +550,10 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
             if (across < 0) across = -across;
             if (along <= 0 || across > 3 * along) continue;
             long score = along + 2 * across;
-            // Items first: an empty cell only when no item lies that way (or a hand to fill).
-            if (c.kind == HS_PT_CELL && !v.holding) score += 160;
+            bool cell = c.kind == HS_PT_CELL && !(c.grid == HS_GRID_VENDOR && c.value);  // a vendor's goods are things
+            if (things && cell && pick >= 0 && !pickCell) continue;
             if (c.kind == HS_PT_TAB) score += 60;
-            if (pick < 0 || score < pickScore) { pick = i; pickScore = score; }
+            if (pick < 0 || score < pickScore || (things && pickCell && !cell)) { pick = i; pickScore = score; pickCell = cell; }
         }
         if (pick >= 0) f = pick;
     }
@@ -691,7 +710,9 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
             pfKind_ = 0;
             hs_log("pad: panels: %s -> %s", kViewNames[view], kViewNames[to]);
         }
-        mark(kPadL1, 10, 14, kViewNames[(view + 3) % 4]);
+        // The character panel's top row is the hero's name and class: its L1 goes bottom left.
+        if (view == 0 && panel_open(gv, HS_PANEL_CHARSTAT)) mark(kPadL1, 8, H - 0x68, kViewNames[(view + 3) % 4]);
+        else mark(kPadL1, 10, 14, kViewNames[(view + 3) % 4]);
         mark(kPadR1, W - 10, 14, kViewNames[(view + 1) % 4], 2);
     }
 
@@ -718,11 +739,17 @@ void Controller::panels(const PadState& pad, int* x, int* y) {
             prompt(kPadCross, "Open", true);
         } else if (c.kind == HS_PT_BUTTON && c.value == HS_PB_TRANSMUTE) {
             prompt(kPadCross, "Transmute", true);
+        } else if (c.kind == HS_PT_BUTTON && c.value >= HS_PB_STAT) {
+            prompt(kPadCross, "Add", true);
         } else if (c.kind == HS_PT_BUTTON && c.value >= HS_PB_SHOP) {
             prompt(kPadCross, c.cy == 1 ? "Repair all" : "Repair", true);
         }
     }
-    prompt(kPadCircle, "Close");
+    // Circle beside the panel's own close button where there is one in reach (the button
+    // names the action): the character panel's (x +0x80..+0xa0, y H-0x5c..H-0x3c,
+    // INPUT_StatScreenMouseDown); else "Close" along the bottom.
+    if (panel_open(gv, HS_PANEL_CHARSTAT)) mark(kPadCircle, 0xa0 + 13, H - 0x4c, "");
+    else prompt(kPadCircle, "Close");
 }
 
 }  // namespace hs::input

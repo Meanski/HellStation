@@ -121,6 +121,7 @@ private:
     bool panelFree_ = false;           // the right stick moved the cursor off the focus
     int movedFrom_ = -1;               // a quick move emptied this grid's focused cell: hop to its nearest item
     uint32_t prevPanelButtons_ = 0;
+    bool stickNav_ = false;            // this frame's direction is the left stick's, not the D-pad's
     // The front end's prompt bar for the focused control.
     void front_end_prompts(const hs_game_control* controls, int n, const hs_game_control* focus);
     void prompt(uint32_t buttons, const char* label, bool beside = false);  // beside: next to the focus

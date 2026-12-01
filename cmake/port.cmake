@@ -97,7 +97,7 @@ set(HS_PORT_OVERRIDES
     # skill tree's tab and the waypoint list are read.
     "D2Client|_ZN8D2Client2UI8SpellSel27SPELLSEL_DrawKeyBindingTextEiiii|_ZL23gSpellSelectionSkillIDs=hs_D2Client_gSpellSelectionSkillIDs,_ZL26gSpellSelLeftSkillBindings=hs_D2Client_gSpellSelLeftSkillBindings,_ZL27gSpellSelRightSkillBindings=hs_D2Client_gSpellSelRightSkillBindings,_ZL19gSpellSelGridRegion=hs_D2Client_gSpellSelGridRegion,_ZL19nSkillTreeActiveTab=hs_D2Client_nSkillTreeActiveTab"
     "D2Client|-|_ZL13gaNpcShopTabs=hs_D2Client_gaNpcShopTabs,_ZL20CurrentInventoryPage=hs_D2Client_CurrentInventoryPage,_ZL16gaNpcShopButtons=hs_D2Client_gaNpcShopButtons,_ZL20gaNpcShopButtonTable=hs_D2Client_gaNpcShopButtonTable,_ZL14NPCButtonArray=hs_D2Client_NPCButtonArray,_ZL25CurrentNpcButtonSelection=hs_D2Client_CurrentNpcButtonSelection"
-    "D2Client|-|_ZL28gaPlayerBodySlotScreenCoords=hs_D2Client_gaPlayerBodySlotScreenCoords,_ZL16gnBeltPanelState=hs_D2Client_gnBeltPanelState,_ZL26WaypointCurrentSelectedAct=hs_D2Client_WaypointCurrentSelectedAct,_ZL36MaximumAmountOfWaypointInSelectedAct=hs_D2Client_MaximumAmountOfWaypointInSelectedAct"
+    "D2Client|-|_ZL28gaPlayerBodySlotScreenCoords=hs_D2Client_gaPlayerBodySlotScreenCoords,_ZL16gnBeltPanelState=hs_D2Client_gnBeltPanelState,_ZL26WaypointCurrentSelectedAct=hs_D2Client_WaypointCurrentSelectedAct,_ZL36MaximumAmountOfWaypointInSelectedAct=hs_D2Client_MaximumAmountOfWaypointInSelectedAct,_ZL19gaStatScreenButtons=hs_D2Client_gaStatScreenButtons"
 )
 
 # Wraps: generated functions the port interposes on rather than replaces. Before
@@ -140,6 +140,9 @@ set(HS_PORT_WRAPS
     "D2Client|Source/D2Client/Sound/SoundHdr.cpp|_ZN8D2Client5Sound8SoundHdr22SOUNDHDR_LoadSoundFileEiii"
     # Not a definition: Codec.cpp's calls to memset (overrides/dcc_clear.cpp).
     "D2CMP|Source/D2CMP/SRC/Codec.cpp|memset"
+    # Not a definition: D2WinFont.cpp's calls to D2GFX_DrawSolidRectEx, the box behind every
+    # tooltip (overrides/controller_overlay.cpp notes where the last one went).
+    "D2Win|Source/D2Win/Src/D2WinFont.cpp|_ZN5D2gfx5D2GFX21D2GFX_DrawSolidRectExEiiiimj"
 )
 
 function(hs_port_apply_wraps)

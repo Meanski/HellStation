@@ -36,6 +36,10 @@ HS_FC void hs_ov_text(uint16_t* text, int x, int y, int color, int center) __asm
 HS_FC int hs_ov_text_width(uint16_t* text) __asm__("_ZN5D2Win3Src9D2WinFont10DRAW_text0EPt");
 HS_FC int hs_ov_font(int font) __asm__("_ZN5D2Win3Src9D2WinFont20SetAndReturnLastFontEi");
 HS_SC void hs_ov_cursor_visible(int on) __asm__("_ZN5D2Win3Src9D2WinMain26D2WINMAIN_SetCursorVisibleEi");
+// The box behind a tooltip: D2WinFont.cpp's calls to D2GFX_DrawSolidRectEx come here
+// (a wrap on the reference, cmake/port.cmake), are noted, and go on to the renderer.
+HS_SC void hs_ov_rect(int x0, int y0, int x1, int y1, uint32_t colour, int mode) __asm__("_ZN5D2gfx5D2GFX21D2GFX_DrawSolidRectExEiiiimj");
+HS_SC void hs_ov_rect_noted(int x0, int y0, int x1, int y1, uint32_t colour, int mode) __asm__("hs_orig__ZN5D2gfx5D2GFX21D2GFX_DrawSolidRectExEiiiimj");
 extern uint8_t* hs_ov_bits __asm__("gpRenderBackBufferBits");
 extern int hs_ov_w __asm__("RENDERER_nWindowWidth");
 extern int hs_ov_h __asm__("RENDERER_nWindowHeight");
@@ -47,6 +51,8 @@ using namespace hs::input;
 
 hs_overlay g_overlay;
 bool g_cursorHidden;
+// The last tooltip box the game drew this frame (an item's description, a button's name).
+struct { int x0, y0, x1, y1; bool seen; } g_tip;
 
 constexpr int kFont16 = 1;  // D2Win's aFontNames[1], the tooltip and item text: readable mixed case once scaled to a TV
 constexpr int kTextGold = 4;        // GLOBALPALLETE: the game's unique-item gold
@@ -378,6 +384,33 @@ void place_beside(const hs_overlay& o, int x, int y, int w, int h, int ground, i
     s.draw(p, sx, sy);
 }
 
+// In game: the focus's prompts as the last line of the game's own tooltip, on the side
+// away from the focus (the tooltip sits against the item it describes), in a box as dark
+// as the tooltip's. False when there is no tooltip or no room there.
+bool place_on_tooltip(const hs_overlay& o, Strip& s, const hs_overlay_prompt* p) {
+    if (!g_tip.seen) return false;
+    int x0 = g_tip.x0, x1 = g_tip.x1;
+    if (s.total + 12 > x1 - x0) {  // wider than the tooltip: grow evenly, kept on screen
+        int mid = (x0 + x1) / 2;
+        x0 = mid - (s.total + 12) / 2;
+        x1 = x0 + s.total + 12;
+        if (x1 > hs_ov_w) { x0 -= x1 - hs_ov_w; x1 = hs_ov_w; }
+        if (x0 < 0) { x1 -= x0; x0 = 0; }
+    }
+    bool above = (g_tip.y0 + g_tip.y1) / 2 < o.fy + o.fh / 2;
+    int sy = above ? g_tip.y0 - s.h : g_tip.y1;
+    if (sy < 0 || sy + s.h > hs_ov_h - 48) {  // off the top, or onto the control panel
+        sy = above ? g_tip.y1 : g_tip.y0 - s.h;
+        if (sy < 0 || sy + s.h > hs_ov_h - 48) return false;
+        // The other side is the focus's: only if the strip stays off it.
+        if (!(sy + s.h <= o.fy || sy >= o.fy + o.fh || x1 <= o.fx || x0 >= o.fx + o.fw)) return false;
+    }
+    remap(x0, sy, x1, sy + s.h, kShade2);
+    remap(x0, sy, x1, sy + s.h, kShade2);
+    s.draw(p, (x0 + x1) / 2 - s.total / 2, sy, false);
+    return true;
+}
+
 // In game: a strip below the rect (x, y, w, h), else above it, kept on screen.
 void place_below(int x, int y, int w, int h, Strip& s, const hs_overlay_prompt* p) {
     int sx = x + w / 2 - s.total / 2, sy = y + h + 4;
@@ -457,7 +490,7 @@ void draw() {
             if (o.focus_prompts > 0) {
                 Strip s(true);
                 s.measure(o.focus_prompt, o.focus_prompts);
-                place_below(o.fx, o.fy, o.fw, o.fh, s, o.focus_prompt);
+                if (!place_on_tooltip(o, s, o.focus_prompt)) place_below(o.fx, o.fy, o.fw, o.fh, s, o.focus_prompt);
             }
         }
         if (o.prompts > 0) {
@@ -519,6 +552,11 @@ void draw() {
 }
 }  // namespace
 
+extern "C" HS_SC void hs_ov_rect_noted(int x0, int y0, int x1, int y1, uint32_t colour, int mode) {
+    if (x1 - x0 >= 24 && y1 - y0 >= 12) g_tip = {x0, y0, x1, y1, true};
+    hs_ov_rect(x0, y0, x1, y1, colour, mode);
+}
+
 extern "C" void hs_game_set_overlay(const hs_overlay* overlay) {
     g_overlay = *overlay;
     if (g_overlay.prompts > HS_OVERLAY_PROMPTS) g_overlay.prompts = HS_OVERLAY_PROMPTS;
@@ -540,5 +578,6 @@ extern "C" void hs_game_set_overlay(const hs_overlay* overlay) {
 extern "C" HS_SC int hs_EndScene(void) __asm__("_ZN5D2gfx5D2GFX14D2GFX_EndSceneEv");
 extern "C" HS_SC int hs_EndScene(void) {
     draw();
+    g_tip.seen = false;
     return hs_orig_EndScene();
 }
