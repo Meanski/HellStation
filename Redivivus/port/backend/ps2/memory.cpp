@@ -671,6 +671,18 @@ extern "C" void hs_vm_release(void* p, size_t size) {
     heap_free(p);
 }
 
+// How much room the heap has now: bytes free in all and the largest free block.
+// 0 while a block is held for an act's loads (its bytes are spare, and it is given
+// back the moment a request would fail), else 1.
+extern "C" int hs_heap_room(size_t* freeBytes, size_t* largest) {
+    Locked l;
+    init();
+    if (g_hold) return 0;
+    *freeBytes = pool_size() - g_used;
+    *largest = largest_free();
+    return 1;
+}
+
 extern "C" // Set aside n bytes at the top of the heap for up to ms milliseconds, for the
 // big loads of an act just changed to (overrides/act_change_flush.cpp).
 // Up to n bytes: the largest free block, if smaller, is held whole. Quietly:

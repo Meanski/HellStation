@@ -30,7 +30,6 @@ bool ready() {
         return false;
     }
     g_state = 1;
-    hs_log("disc: 1 MiB read cache on the IOP");
     return true;
 }
 }  // namespace
@@ -44,6 +43,18 @@ extern "C" int hs_disc_cache_find(const char* isoName, uint32_t* lsn, uint32_t* 
     SifCallRpc(&g_client, HSD_FIND, 0, g_rpc, HSD_HEADER, g_rpc, 16, nullptr, nullptr);
     *lsn = g_rpc[0];
     *size = g_rpc[1];
+    static bool s_logged;
+    if (!s_logged) {  // the first request sizes the cache to what the IOP has spare
+        s_logged = true;
+        if (g_rpc[2]) hs_log("disc: %u KiB read cache on the IOP (its largest free block was %u KiB)",
+                             (unsigned)g_rpc[2] * 64, (unsigned)(g_rpc[3] >> 10));
+        else hs_log("disc: no room for a read cache on the IOP (largest free block %u KiB); reading the disc directly",
+                    (unsigned)(g_rpc[3] >> 10));
+    }
+    // A file the cache can't find is read without it, many times slower: say so (a
+    // slip in the reply's layout once made that every file, 11 s of town load into 34).
+    static unsigned s_missed;
+    if (g_rpc[2] && !*lsn && s_missed++ < 4) hs_log("disc: the IOP cache didn't find %s; it is read without the cache", isoName);
     hs_mutex_unlock(g_lock);
     return *lsn != 0;
 }

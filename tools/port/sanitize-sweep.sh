@@ -10,12 +10,19 @@
 # Needs build-linux-asan, configured with -DREDIVIVUS_PORT_SANITIZE=ON (AGENTS.md)
 # and -g1 (line tables; the full debug link runs out of Docker's memory), and a
 # save in build-linux-asan/run/Diablo II/Save/ with a Sorceress as drive.py
-# expects (copy it from a PS2 run folder's hsroot). Runs at the PS2's 640x480
+# expects (copy it from a PS2 run folder's hsroot, ideally into Save.start: see
+# below). Runs at the PS2's 640x480
 # (HS_PHYS_MB=32): load the save, Act 1 waypoint to the Black Marsh, fight.
 set -euo pipefail
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 cd "$ROOT"
 B=build-linux-asan; N=${1:-10}
+# The game saves as it goes, and a run that ends in another act leaves a save that
+# starts there: a folder "Save.start" beside Save, if there is one, is copied over it
+# first, so every run starts from the same place.
+if [ -d "$B/run/Diablo II/Save.start" ]; then
+  rm -rf "$B/run/Diablo II/Save"; cp -R "$B/run/Diablo II/Save.start" "$B/run/Diablo II/Save"
+fi
 export HS_FPS=${HS_FPS:-10}  # paddrive.py waits by frames; the UBSan build runs slower than 25
 # Cleared here, not only by run-linux.sh in the background: the wait below
 # would otherwise find the last run's "step 4" and start driving at the menu.

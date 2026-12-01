@@ -20,6 +20,14 @@
 
 #define WINDOW_SECTORS 32  // 64 KiB
 #define WINDOWS 16         // 1 MiB (8 windows: town 17.2 s from the disc instead of 11.7)
+// Left for what loads after the first disc read (PADMAN, the sprite cache's minimum).
+// Measured in PCSX2 on a disc boot: the largest free block is 1,405 KiB when this
+// cache is sized, and with 1 MiB taken the rest still loads (381 KiB left). A loader
+// that keeps modules of its own on the IOP (OPL's disc emulation and USB drivers)
+// leaves less than the BIOS does: the cache shrinks to what is spare rather than
+// starving the pad module.
+#define RESERVE (320 * 1024)
+#define MIN_WINDOWS 2
 
 typedef struct {
     u32 first;  // first sector, or 0xffffffff for none
@@ -28,6 +36,8 @@ typedef struct {
 } Window;
 
 static Window g_windows[WINDOWS];
+static int g_count;         // windows in use (WINDOWS when the IOP has the room)
+static u32 g_freeAtStart;   // the IOP's largest free block when the cache was sized
 static u32 g_clock;
 static SifRpcDataQueue_t g_queue;
 static SifRpcServerData_t g_server;
@@ -54,7 +64,7 @@ static Window* window_for(u32 sector) {
     u32 first = sector - sector % WINDOW_SECTORS;
     Window* lru = &g_windows[0];
     int i;
-    for (i = 0; i < WINDOWS; i++) {
+    for (i = 0; i < g_count; i++) {
         if (g_windows[i].first == first) {
             g_windows[i].used = ++g_clock;
             return &g_windows[i];
@@ -73,9 +83,13 @@ static int ensure_windows(void) {
     int i;
     u8* mem;
     if (g_ready >= 0) return g_ready;
-    mem = (u8*)AllocSysMemory(0, WINDOWS * WINDOW_SECTORS * 2048, NULL);
+    g_freeAtStart = QueryMaxFreeMemSize();
+    g_count = g_freeAtStart > RESERVE ? (int)((g_freeAtStart - RESERVE) / (WINDOW_SECTORS * 2048)) : 0;
+    if (g_count > WINDOWS) g_count = WINDOWS;
+    mem = g_count >= MIN_WINDOWS ? (u8*)AllocSysMemory(0, g_count * WINDOW_SECTORS * 2048, NULL) : 0;
+    if (!mem) g_count = 0;
     g_ready = mem != 0;
-    for (i = 0; mem && i < WINDOWS; i++) {
+    for (i = 0; mem && i < g_count; i++) {
         g_windows[i].first = 0xffffffff;
         g_windows[i].used = 0;
         g_windows[i].data = mem + i * WINDOW_SECTORS * 2048;
@@ -87,9 +101,10 @@ static void* rpc(int fno, void* data, int size) {
     u32* a = (u32*)data;
     (void)size;
     switch (fno) {
-    case HSD_FIND: {  // a[1..] the file's name ("\\NAME.EXT;1"): replies a[0] first sector, a[1] size (0: not found)
+    case HSD_FIND: {  // a[1..] the file's name ("\\NAME.EXT;1"): replies a[0] first sector, a[1] size (0: not found),
+                      // a[2] windows in the cache (0: none), a[3] the IOP's largest free block before it
         sceCdlFILE f;
-        if (!ensure_windows()) { a[0] = a[1] = 0; break; }  // no cache: the EE reads the file itself
+        if (!ensure_windows()) { a[0] = a[1] = 0; a[2] = 0; a[3] = g_freeAtStart; break; }  // no cache: the EE reads the file itself
         ((char*)data)[HSD_HEADER - 1] = 0;
         if (sceCdSearchFile(&f, (const char*)&a[1])) {
             a[0] = f.lsn;
@@ -97,6 +112,9 @@ static void* rpc(int fno, void* data, int size) {
         } else {
             a[0] = a[1] = 0;
         }
+        // After the search: the name it reads starts at a[1].
+        a[2] = (u32)g_count;
+        a[3] = g_freeAtStart;
         break;
     }
     case HSD_READ: {  // a[0] file's first sector, a[1] byte offset, a[2] bytes: data from byte HSD_HEADER

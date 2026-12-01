@@ -15,9 +15,13 @@
 # it, which a container behind Docker Desktop's NAT likely won't get. Build it once from
 # github.com/ps2dev/ps2client (make; put bin/ps2client on PATH).
 #
+# ps2client's -t is an idle timeout (seconds without console output or host:
+# requests; read from its source), and the game logs every few seconds, so the
+# run's length is kept here: ps2client is stopped after --seconds, or stops
+# itself after 120 quiet seconds (a console that hung or lost the network).
+#
 # Not run against a console yet (none arrived when this was written). Unchecked:
-# whether ps2client's -t is the whole run or an idle timeout, and whether host:
-# follows the data/ symlink (PCSX2's does).
+# whether host: follows the data/ symlink (PCSX2's does).
 set -euo pipefail
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 IP=${PS2_IP:-}; BUILD=build-ps2-os; SECS=600; SCRIPT=""; CRASH=""
@@ -48,7 +52,12 @@ cd "$RUN"
 ps2client -h "$IP" -t 5 reset >/dev/null 2>&1 || true
 sleep 3
 echo "booting $BUILD on $IP for ${SECS}s; log: $RUN/hs.log"
-ps2client -h "$IP" -t "$SECS" execee host:d2.elf 2>&1 | tee "$RUN/ps2client.log" || true
+ps2client -h "$IP" -t 120 execee host:d2.elf > "$RUN/ps2client.log" 2>&1 &
+CLIENT=$!
+tail -f "$RUN/ps2client.log" & TAIL=$!
+( sleep "$SECS"; kill "$CLIENT" 2>/dev/null ) & TIMER=$!
+wait "$CLIENT" 2>/dev/null || true
+kill "$TIMER" "$TAIL" 2>/dev/null || true
 ps2client -h "$IP" -t 5 reset >/dev/null 2>&1 || true
 grep -q "HellStation CRASH\|HellStation stopped" "$RUN/hs.log" 2>/dev/null &&
   echo "it stopped; frames: tools/port/ps2.sh tools/port/symbolize.sh $BUILD/run/hs.log $BUILD/d2.elf"

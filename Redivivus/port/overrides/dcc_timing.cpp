@@ -144,10 +144,28 @@ unsigned g_l2Hits, g_l2Misses, g_l2Checked, g_l2Differ;
 uint64_t g_l2HitTicks, g_l2HitBytes, g_l2StoreTicks;
 }  // namespace
 
+extern "C" { extern volatile int hs_sprite_main_thread, hs_sprite_main_depth; }  // sprite_frame_check.cpp
+// For comparing: a file named sprite-async beside the ELF (host: boots) leaves them in the background.
+extern "C" { int hs_keep_background_sprite_loads; }
 namespace D2CMP::SRC::Codec {
 HS_CODEC_CC void* CODEC_DecompressAllFrames(uint32_t* pdwCompressedData, D2PoolManagerStrc* pMemory, int32_t nReadSize,
                                             uint8_t* pCelHeader, D2CelDecodeStateStrc* pDecodeState, int32_t nStartFrame,
                                             int32_t nFrameCount, size_t* pnSize, char* szFileName) {
+    {
+        // A decode off the drawing thread ends by charging the sprite cache and evicting
+        // (SPRITECACHE_DecodeFrameByIndex -> SPRITECACHE_FreeMemory): counted, and whether
+        // the drawing thread was inside the cache at the time (sprite_frame_check.cpp).
+        static unsigned s_off, s_overlap;
+        int me = (int)hs_thread_id(), mainId = hs_sprite_main_thread;
+        if (mainId && me != mainId) {
+            s_off++;
+            bool overlap = hs_sprite_main_depth > 0;
+            if (overlap) s_overlap++;
+            if ((overlap && (s_overlap <= 6 || !(s_overlap & (s_overlap - 1)))) || s_off == 1 || !(s_off & 1023))
+                hs_log("sprite decode on thread %d, not the drawing thread %d%s: %u such decodes, %u of them while it was",
+                       me, mainId, overlap ? ", which is inside the sprite cache" : "", s_off, s_overlap);
+        }
+    }
     uint32_t key[8];
     bool keyed = pnSize && pDecodeState && pdwCompressedData && make_key(key, nReadSize, nStartFrame, nFrameCount, szFileName);
     uint32_t* dirs = keyed ? (uint32_t*)((char*)pDecodeState + 0xc + nStartFrame * 4) : nullptr;
@@ -302,6 +320,19 @@ HS_CODEC_CC D2AsyncData_Line0x128* STRUCT_AllocAsyncData_Line0x128(D2PoolManager
                                                                   char* szText2, int32_t nLine) {
     void* pfn = nullptr;
     if (pCallback) memcpy(&pfn, pCallback, sizeof pfn);
+    // A sprite load asked for in the background runs here instead, on the thread that
+    // asked. In the background its decode finishes on Storm's I/O thread, and the
+    // decode's last step charges the sprite cache and evicts sprites
+    // (SPRITECACHE_DecodeFrameByIndex -> SPRITECACHE_FreeMemory -> SPRITECACHE_EvictEntry,
+    // whose list handling takes no lock) while the drawing thread may be in the middle
+    // of a cache call of its own: counted on the PS2, 3 of 45 such decodes in one town
+    // load (PORTING_LOG, 2026-12-01). The game's own same-thread path is the one its
+    // other sprite loads already take (SpriteCache.cpp:0x369).
+    if (bAsync && pfn == (void*)&hs_SPRITECACHE_DecodeFrameByIndex && !hs_keep_background_sprite_loads) {
+        static unsigned s_count;
+        if (!(s_count & s_count++)) hs_log("sprite cache: %u background sprite loads run on the asking thread instead", s_count);
+        bAsync = 0;
+    }
     // A synchronous sprite load (the game's whole-direction decode request),
     // once the first 64 cache hits have been checked against fresh decodes.
     if (!bAsync && !pReadBuffer && (int)nReadSize > 0 && pfn == (void*)&hs_SPRITECACHE_DecodeFrameByIndex &&

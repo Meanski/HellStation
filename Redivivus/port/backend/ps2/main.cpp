@@ -20,6 +20,7 @@
 #include <kernel.h>
 #include <libmc.h>
 #include <loadfile.h>
+#include <sbv_patches.h>
 #include <sifrpc.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -243,7 +244,30 @@ static void prepare_memory_card() {
 // The main thread's priority (1; threads the port starts run at 60).
 extern "C" int hs_ps2_main_priority;
 extern "C" void hs_ee_paint_main_stack(void);  // backend/posix/threads.cpp
+// The BIOS's FILEIO has two faults ps2sdk documents (fileio.h, sbv_patches.h): remove()
+// falls through to mkdir(), so a delete leaves a folder of the file's name; and getstat()
+// and dread() start their DMA with interrupts on, a race with any other transfer to the
+// EE (our sound and cache RPCs run on other threads). ps2sdk's patch fixes both in the
+// IOP's copy; it must go in before the first file call. Then a delete is checked for
+// real where files are writable without a card (a host: boot).
+static int s_fileioPatch = -1;
+static void check_delete() {
+    const char* path = "host:hsroot/hs-delete-check";
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) { hs_log("FILEIO check: no writable host: (%d); delete not checked", fd); return; }
+    close(fd);
+    int r = unlink(path);
+    struct stat st;
+    bool left = stat(path, &st) == 0;
+    hs_log("FILEIO check: patch %s, delete %s%s (remove returned %d)", s_fileioPatch == 0 ? "applied" : "FAILED",
+           !left ? "ok" : "WRONG", left ? (S_ISDIR(st.st_mode) ? " (left a folder)" : " (file still there)") : "", r);
+    if (left && S_ISDIR(st.st_mode)) rmdir(path);
+}
+
+extern "C" int hs_keep_background_sprite_loads;
 int main(int argc, char** argv) {
+    SifInitRpc(0);
+    s_fileioPatch = sbv_patch_fileio();
     // Booted from a disc, argv[0] is cdrom0:\HS.ELF;1 (SYSTEM.CNF's BOOT2).
     g_fromDisc = argc > 0 && argv[0] && !__builtin_strncmp(argv[0], "cdrom0:", 7);
     if (g_fromDisc) {
@@ -260,6 +284,21 @@ int main(int argc, char** argv) {
     hs_lwlr_probe();
     hs_memcpy_selftest();
     hs_log("HellStation (ps2) starting, data dir: %s", hs_data_dir());
+    if (g_fromDisc) hs_log("FILEIO check: patch %s", s_fileioPatch == 0 ? "applied" : "FAILED");
+    else check_delete();
+    {
+        // No data, no game: say so on the screen (the ELF started from a USB stick or a
+        // card with no host behind it, or an image built without the archives) instead
+        // of the game's own halt somewhere inside Storm.
+        static char mpq[64];
+        snprintf(mpq, sizeof mpq, "%s/d2data.mpq", hs_data_dir());
+        int64_t size = 0;
+        if (hs_file_stat(mpq, nullptr, &size, nullptr) != 0) {
+            hs_log("no game data: %s not found", mpq);
+            hs_crash_halt(g_fromDisc ? "no d2data.mpq on the disc: rebuild it with make-iso.py"
+                                     : "no d2data.mpq at host:data: boot by ps2link or disc image");
+        }
+    }
     {
         ee_thread_status_t st;  // the game's main thread: threads raised above it run above this
         if (ReferThreadStatus(GetThreadId(), &st) >= 0) hs_ps2_main_priority = st.current_priority;
@@ -292,6 +331,10 @@ int main(int argc, char** argv) {
             defaultArgs[argc] = nullptr;
             hs_log("arguments from hs_args.txt: %d in all", argc);
         }
+    }
+    {  // a test switch (overrides/dcc_timing.cpp); with no host the open just fails
+        int fd = open("host:sprite-async", O_RDONLY);
+        if (fd >= 0) { close(fd); hs_keep_background_sprite_loads = 1; hs_log("test: background sprite loads kept (sprite-async)"); }
     }
     return hs_game_main(argc, argv);
 }

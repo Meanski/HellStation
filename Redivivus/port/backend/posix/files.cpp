@@ -422,8 +422,32 @@ int hs_file_delete(const char* path) {
     struct stat st;
     if (stat(p.c_str(), &st) != 0) return fail();
     if (S_ISDIR(st.st_mode)) { t_err = HS_ERR_ACCESS; return -1; }  // DeleteFile on a directory fails
+#if defined(_EE)
+    // What remove returns isn't trusted on the EE (the BIOS's FILEIO returned its
+    // fall-through mkdir's result; PCSX2's host: reports a failure for a delete that
+    // worked): the file being gone is the result. A folder left by an unpatched FILEIO goes.
+    unlink(p.c_str());
+    if (stat(p.c_str(), &st) != 0) return 0;
+    if (S_ISDIR(st.st_mode) && rmdir(p.c_str()) == 0 && stat(p.c_str(), &st) != 0) return 0;
+    t_err = HS_ERR_ACCESS;
+    return -1;
+#else
     return unlink(p.c_str()) == 0 ? 0 : fail();
+#endif
 }
+#if !defined(_EE)
+// Asked of the kernel: a write from unreadable memory into a pipe fails with EFAULT
+// instead of faulting (mincore says yes for a reserved page that can't be read).
+int hs_mem_readable(const void* p, size_t n) {
+    static int fds[2] = {-1, -1};
+    if (fds[0] < 0 && pipe(fds) != 0) return 1;
+    char sink[64];
+    if (n > sizeof sink) n = sizeof sink;
+    ssize_t w = write(fds[1], p, n);
+    if (w > 0) (void)!read(fds[0], sink, (size_t)w);
+    return w == (ssize_t)n;
+}
+#endif
 int hs_file_mkdir(const char* path) { return mkdir(resolve(path).c_str(), 0755) == 0 ? 0 : fail(); }
 int hs_file_rename(const char* from, const char* to) {
     return rename(resolve(from).c_str(), resolve(to).c_str()) == 0 ? 0 : fail();

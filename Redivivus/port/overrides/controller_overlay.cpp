@@ -576,8 +576,10 @@ extern "C" void hs_game_set_overlay(const hs_overlay* overlay) {
 
 // The wrap: the overlay goes on top of the finished scene, then the game presents it.
 extern "C" HS_SC int hs_EndScene(void) __asm__("_ZN5D2gfx5D2GFX14D2GFX_EndSceneEv");
+extern "C" void hs_tile_cache_give_way(void);  // d2cmp.cpp: between frames is when tiles can go
 extern "C" HS_SC int hs_EndScene(void) {
     draw();
     g_tip.seen = false;
+    hs_tile_cache_give_way();
     return hs_orig_EndScene();
 }

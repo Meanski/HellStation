@@ -83,7 +83,7 @@ set(HS_PORT_OVERRIDES
     # The palette loader reads its .pl2 in order into its tables (overrides/palette_load_pieces.cpp).
     "D2Win|_ZN5D2Win3Src12D2WinPalette25D2WINPAL_LoadPaletteFilesEPcS2_|_ZL21gnPaletteIndexCounter=hs_D2Win_gnPaletteIndexCounter,_ZL21gPaletteTransposeBase=hs_D2Win_gPaletteTransposeBase,_ZL18gPaletteMenuInGame=hs_D2Win_gPaletteMenuInGame,_ZL19gPaletteAct1Outdoor=hs_D2Win_gPaletteAct1Outdoor,_ZL12gPaletteAct2=hs_D2Win_gPaletteAct2,_ZL13gPaletteUnits=hs_D2Win_gPaletteUnits,_ZL22gPaletteDataMenuInGame=hs_D2Win_gPaletteDataMenuInGame,_ZL27MostLikelyCurrentPalletePtr=hs_D2Win_MostLikelyCurrentPalletePtr,_ZL16gPaletteDataBase=hs_D2Win_gPaletteDataBase,_ZL12gPaletteAct5=hs_D2Win_gPaletteAct5"
     # The sprite cache's control block, for emptying it at an act change (overrides/act_change_flush.cpp).
-    "D2CMP|-|_ZL24D2GfxMemoryStrc_0089db60=hs_D2CMP_GfxMemory"
+    "D2CMP|-|_ZL24D2GfxMemoryStrc_0089db60=hs_D2CMP_GfxMemory,_ZL15gSpriteCacheLru=hs_D2CMP_gSpriteCacheLru"
     "D2Client|-|_ZL24gnSoundBufferBytesLoaded=hs_D2Client_gnSoundBufferBytesLoaded"
     "Storm|-|_ZN5Storm6Source4SMemL29SMemCalculateAllocationLayoutEjPiS2_S2_S2_=hs_Storm_SMemCalculateAllocationLayout,_ZL11DebugMemory=hs_Storm_DebugMemory,_ZL13ProtectMemory=hs_Storm_ProtectMemory"
     "D2CMP|_ZN5D2CMP3SRC8LRUCache15LRUCACHE_UnlinkEP18D2LRUCacheNodeStrcP14D2LRUCacheStrc|_ZN5D2CMP3SRC8LRUCacheL18LRUCACHE_PopOldestEP14D2LRUCacheStrc=hs_D2CMP_LRUCACHE_PopOldest"
@@ -280,6 +280,10 @@ function(hs_port_link target)
         endif()
         # Debugging: a timer-sampling profiler and memcpy/memset caller counts
         # (backend/ps2/profiler.cpp), logged every 250 frames.
+        option(HS_ACT_CHANGE_FREES_TILE_LIBRARIES "At an act change free every tile library (0.4 MB an act visited; the game server keeps pointers into them)" OFF)
+        if(HS_ACT_CHANGE_FREES_TILE_LIBRARIES)
+            target_compile_definitions(hs_overrides PRIVATE HS_ACT_CHANGE_FREES_TILE_LIBRARIES=1)
+        endif()
         option(HS_PS2_PROFILE "PS2 debugging: sample the EE at vertical blank, count memcpy callers" OFF)
         if(HS_PS2_PROFILE)
             target_compile_definitions(hs_backend PRIVATE HS_PROFILE)

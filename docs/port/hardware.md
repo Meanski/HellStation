@@ -67,17 +67,31 @@ Untested: whether our IOP module and the disc read cache work under OPL's CDVD e
 4. ~~**`run-ps2link.sh`**~~ Written 2026-11-25, untested: `tools/port/run-ps2link.sh --ip <console>
    [--script steps.txt] [--crash-test load]` stages the run folder as `run-pcsx2.sh` does and
    serves `host:` from it with a **native** `ps2client` (build it from github.com/ps2dev/ps2client;
-   the one in the ps2dev image is Linux and sits behind Docker's NAT). Unchecked until the console
-   is here: ps2client's `-t` semantics, and whether `host:` follows the `data/` symlink.
-5. **`host:` deletes.** On a ps2link boot the saves live on the Mac through `host:`, and
-   deleting goes through the same FILEIO remove that made folders on the card (PORTING_LOG,
-   2026-11-25). Check that deleting a character works over ps2link, or load `iomanX`/`fileXio`.
+   the one in the ps2dev image is Linux and sits behind Docker's NAT). ps2client's `-t` is an
+   idle timeout, so the script times the run itself. Unchecked until the console is here:
+   whether `host:` follows the `data/` symlink.
+5. ~~**`host:` deletes.**~~ Done 2026-12-01: the BIOS's FILEIO is patched at boot
+   (`sbv_patch_fileio`: its remove fell through to mkdir, and its getstat/dread raced with
+   other transfers), and every `host:` boot checks a delete and logs it.
+6. ~~**The IOP's memory under a loader.**~~ Done 2026-12-01: the disc cache leaves 320 KiB of
+   the IOP for PADMAN and the rest, and logs what it took.
+7. ~~**A native `ps2client`**~~ Done 2026-12-02: built from github.com/ps2dev/ps2client
+   (`make`) in `~/src/ps2client`, linked into `~/.local/bin` (local to the owner's Mac).
 
 ## What to check on the first boot
 
 - The `CPU check:` line in `hs.log`. `ee-lwr-fixup.py` adds `sll rt,rt,0` after every LWR to
   work around PCSX2's recompiler; on hardware it should be a no-op and the check should read
   correct. PORTING_LOG "2026-11-17: units teleporting in town" has the probe.
+- `FILEIO check: patch applied, delete ok` (a ps2link boot) or `patch applied` (a disc boot).
+  `FAILED` means the BIOS's file module isn't the one ps2sdk's patch knows: deletes and
+  directory listings are then suspect.
+- On a disc or OPL boot, `disc: N KiB read cache on the IOP (its largest free block was M
+  KiB)`: under OPL, M says how much of the IOP its modules leave us. Then `audio: IOP memory
+  free` and `pad: port 1 open` should still follow.
+- `sprite decode on thread`: there should be none (sprite loads run on the drawing thread
+  since 2026-12-02). `tile cache: the heap is tight` lines say the heap got within 640 KiB of
+  full; `heap: failure` then a `Fog halt` on the crash screen is running out for real.
 - **Address errors.** A real EE faults on misaligned loads where PCSX2 reads wrong data. The
   UBSan sweep (`tools/port/sanitize-sweep.sh`) is clean on towns, waypoint, Black Marsh fights
   and the pad paths; anything else may crash. A crash shows "HellStation stopped" with EPC,

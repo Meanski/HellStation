@@ -79,3 +79,51 @@ void LRUCACHE_Unlink(D2LRUCacheNodeStrc* pNode, D2LRUCacheStrc* pCache) {
 }
 
 }  // namespace D2CMP::SRC::LRUCache
+
+// The tile cache gives way when the heap is tight (PS2 only: hs_heap_room is the PS2
+// heap's). The game sizes the cache once (2 MB under the port's cap) and it fills as
+// the player explores; with it and the sprite cache both full, a fight in Act 3's
+// jungle ran the retail heap out (24,604 of 24,814 KiB in use, largest free block
+// 33 KiB; PORTING_LOG, 2026-12-01). Between frames, when little is free, the oldest
+// tiles are freed through the cache's own LRUCACHE_FreeEntry(cache, null), exactly
+// what it does itself when an entry doesn't fit: a tile freed is decoded again the
+// next time it is drawn. Never below a floor, so what is on screen stays.
+// gSpriteCacheLru (SpriteCache.cpp, the tile cache despite its name) is globalized
+// by rename.
+extern D2LRUCacheStrc hs_D2CMP_gSpriteCacheLru __asm__("hs_D2CMP_gSpriteCacheLru");
+extern "C" int hs_heap_room(size_t* freeBytes, size_t* largest) __attribute__((weak));
+
+// Frees every cached tile (each tile's library entry is told, so the libraries can
+// stay loaded) and the cache's node table, ready for GFX_InitLRUCache to set it up
+// again (overrides/act_change_flush.cpp).
+extern "C" void hs_tile_cache_empty(void) {
+    D2LRUCacheStrc* c = &hs_D2CMP_gSpriteCacheLru;
+    if (!c->pNodeBuffer) return;
+    D2CMP::SRC::LRUCache::LRUCACHE_FreeAll(c);
+    Fog::Memory::FreeServerMemory((D2PoolManagerStrc*)c->pAllocator, c->pNodeBuffer, (char*)"d2cmp.cpp", __LINE__, 0);
+    c->pNodeBuffer = nullptr;
+}
+
+extern "C" void hs_tile_cache_give_way(void) {
+    constexpr size_t kTightFree = 640u << 10;                               // trigger: less than this free
+    constexpr int kFloor = 768 << 10, kStep = 384 << 10;                    // keep at least this; free this much a time
+    static unsigned s_frame, s_times, s_bytes;
+    if (!hs_heap_room || (++s_frame & 3)) return;
+    D2LRUCacheStrc* c = &hs_D2CMP_gSpriteCacheLru;
+    if (!c->pNodeBuffer || c->nBytesUsed <= kFloor) return;
+    size_t freeBytes = 0, largest = 0;
+    if (!hs_heap_room(&freeBytes, &largest)) return;
+    // By bytes free alone: tiles are 9 KiB blocks, and freeing them doesn't mend a heap
+    // that has room in small pieces (tried with "or no free piece of 160 KiB": it ran
+    // every fourth frame with 1.2 MB free and held the cache at its floor).
+    (void)largest;
+    if (freeBytes >= kTightFree) return;
+    int before = c->nBytesUsed, guard = 0;
+    while (c->nCount > 0 && c->nBytesUsed > kFloor && before - c->nBytesUsed < kStep && guard++ < 4096)
+        D2CMP::SRC::LRUCache::LRUCACHE_FreeEntry(c, nullptr);
+    s_bytes += (unsigned)(before - c->nBytesUsed);
+    if (s_times++ < 12 || s_times % 50 == 0)
+        hs_log("tile cache: the heap is tight (%u KiB free, largest %u KiB): %u KiB of the oldest tiles freed, %u KiB kept "
+               "(%u times, %u KiB in all)", (unsigned)(freeBytes >> 10), (unsigned)(largest >> 10),
+               (unsigned)((before - c->nBytesUsed) >> 10), (unsigned)(c->nBytesUsed >> 10), s_times, s_bytes >> 10);
+}

@@ -154,7 +154,7 @@ void link(Hdr* h, int list) {
 void unlink(Hdr* h) {
     h->prev->next = h->next;
     h->next->prev = h->prev;
-    h->check = 0;
+    h->check = ~check_of(h);  // freed: a second free of it can be told from a stranger's block
 }
 
 // A block of ours, or null. Reads the 16 bytes before p: on the EE all RAM is
@@ -162,6 +162,17 @@ void unlink(Hdr* h) {
 Hdr* ours(void* p) {
     if (!p || g_on != 1 || ((uintptr_t)p & 3)) return nullptr;
     Hdr* h = (Hdr*)p - 1;
+#if !defined(_EE)
+    // Off the EE the page before a block may not be mapped (a pooled block at the
+    // start of Fog's own mapping: the all-acts sweep faulted freeing one at an act
+    // change): a header that would start in the page before is ours only if that
+    // page can be read (mincore says yes for a reserved, unreadable one).
+    if (((uintptr_t)p & 4095) < sizeof(Hdr) && !hs_mem_readable(h, sizeof(Hdr))) {
+        static int s_logged;
+        if (s_logged++ < 4) hs_log("fog exact-size: the page before %p can't be read: not one of ours", p);
+        return nullptr;
+    }
+#endif
     return h->check == check_of(h) && h->next->prev == h && h->prev->next == h ? h : nullptr;
 }
 
@@ -551,6 +562,25 @@ HS_FOG_CC int FreeClientMemory(void* p, char* file, int32_t line, int32_t z) {
 }
 HS_FOG_CC int FreeServerMemory(D2PoolManagerStrc* m, void* p, char* file, int32_t line, int32_t z) {
     if (Hdr* h = ours(p)) { give_back(h); return 1; }
+    // Not ours. If the header before it carries the mark of a block this allocator
+    // already gave back (and nothing has reused the memory since), this is a second
+    // free of it: say who, then let Fog have it as before.
+    if (g_on == 1 && p && !((uintptr_t)p & 3)) {
+        Hdr* h = (Hdr*)p - 1;
+#if !defined(_EE)
+        bool can = ((uintptr_t)p & 4095) >= sizeof(Hdr) || hs_mem_readable(h, sizeof(Hdr));
+#else
+        bool can = true;
+#endif
+        static int s_logged;
+        if (can && h->check == ~check_of(h) && s_logged < 8) {
+            s_logged++;
+            const Site& st = g_sites[h->site];
+            hs_log("fog exact-size: block %p (%u bytes, from %s:%d) freed again from %s:%d", p, (unsigned)h->size,
+                   st.file ? st.file : "?", (int)st.line, file ? file : "?", (int)line);
+            hs_backtrace("second free");
+        }
+    }
     return hs_orig_FreeServer(m, p, file, line, z);
 }
 void FreeMemoryPool(D2PoolManagerStrc* m) {

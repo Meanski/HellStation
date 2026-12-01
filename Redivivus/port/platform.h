@@ -59,6 +59,9 @@ int64_t  hs_file_seek(int fd, int64_t offset, int whence);   // whence: 0 set, 1
 int64_t  hs_file_size(int fd);
 int      hs_file_stat(const char* path, int* isDir, int64_t* size, int64_t* mtime);
 int      hs_file_delete(const char* path);
+// Whether n bytes at p can be read without faulting (hosted builds only: on the EE
+// all RAM reads).
+int      hs_mem_readable(const void* p, size_t n);
 int      hs_file_mkdir(const char* path);
 int      hs_file_rename(const char* from, const char* to);
 int      hs_errno(void);

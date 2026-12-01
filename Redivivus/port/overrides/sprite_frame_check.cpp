@@ -37,10 +37,19 @@ extern "C" HS_D2CMP_CC int hs_orig_SPRITECACHE_GetOrLoadSprite(D2GfxDataStrc* pG
 extern "C" void hs_fog_watch_frees(int on);
 extern "C" int hs_fog_freed_while_watched(const void* p);
 
+// Which thread draws (the first to ask for a sprite), and how deep it is inside the
+// sprite cache now: a decode finishing on another thread meanwhile changes the cache
+// under it (overrides/dcc_timing.cpp counts those).
+extern "C" { volatile int hs_sprite_main_thread, hs_sprite_main_depth; }
+
 namespace {
 int load_watched(D2GfxDataStrc* g, int32_t bCheckOnly, int32_t bLoadAsCel, int* stale) {
+    if (!hs_sprite_main_thread) hs_sprite_main_thread = (int)hs_thread_id();
+    bool mine = hs_sprite_main_thread == (int)hs_thread_id();
     hs_fog_watch_frees(1);
+    if (mine) hs_sprite_main_depth = hs_sprite_main_depth + 1;
     int r = hs_orig_SPRITECACHE_GetOrLoadSprite(g, bCheckOnly, bLoadAsCel);
+    if (mine) hs_sprite_main_depth = hs_sprite_main_depth - 1;
     hs_fog_watch_frees(0);
     *stale = r && g && g->pDC6Block ? hs_fog_freed_while_watched(g->pDC6Block) : 0;
     return r;
