@@ -8,15 +8,15 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
-**2026-12-02: two heap-corruption faults fixed; town to town now stops at Act 4.** Sprite
+**2026-12-02: two heap-corruption faults fixed; town to town reaches Act 5.** Sprite
 loads asked for "in the background" finished on Storm's I/O thread and evicted sprites under
 the drawing thread (they now run on the asking thread), and the act change freed tile
-libraries the game server still pointed into (it now frees only the cached tiles). Keeping
-the libraries costs about 0.4 MB an act visited: town to town reaches Act 3 and runs out
-entering Act 4 (a clean halt on the crash screen); `-DHS_ACT_CHANGE_FREES_TILE_LIBRARIES=ON`
-is the old trade. The big fight cost found on the way: the Act 2 mercenary's sprites are
-kept as raw files, 1.8 MB at a time (PORTING_LOG, 2026-12-02). **The owner decides**: reach
-(Act 5 town to town) against reading freed memory.
+libraries the game server still pointed into. It now frees only the libraries no room uses,
+client or server (`overrides/tile_library_trim.cpp`), and the low-memory valve does the same:
+town to town reaches Act 5 on the retail heap and the all-acts sanitizer sweep is clean.
+Still out of heap: Kurast to the Spider Forest after fights in Acts 1 and 2 (Act 3's town
+alone uses 24.5 of 24.8 MB). The morning's "Act 2 mercenary's sprites kept raw" was wrong:
+those 1.8 MB are Tyrael's files in Act 4's town (PORTING_LOG, both 2026-12-02 entries).
 
 **2026-12-01: three console-only faults closed before it arrives.** The BIOS's file module is
 patched at boot (deletes made folders; `getstat`/`dread` raced with our other IOP transfers,
@@ -82,9 +82,8 @@ timing only ranks changes, so **the console decides** what to optimise next.
 Open, in order:
 1. **Before the console arrives** (hardware.md, "To do before it arrives"): `run-ps2link.sh` is
    untested until then (a native `ps2client` is built and on PATH); widen the all-acts sweep (`ACTS=1 tools/port/sanitize-sweep.sh 3`) to the stash,
-   trading and other classes; **memory across acts**: town to town reaches Act 3 with the
-   tile libraries kept (Act 5 with them freed, unsafely), and a fight with the Act 2 mercenary
-   along can run the heap out (its sprites: PORTING_LOG, 2026-12-02);
+   trading and other classes; **memory in Act 3**: Kurast to the Spider Forest runs the heap out after
+   fights in Acts 1 and 2 (PORTING_LOG, 2026-12-02, later);
    optionally a `mass:` (USB) data path.
 2. **On the console**: the first-boot checklist in hardware.md (CPU check, address errors,
    sound, speed, memory), then the controller by hand.
@@ -332,7 +331,8 @@ HSB=build-ps2-os tools/port/drive.py hunt 14                     # 14 rounds of 
 
 ## Owner preferences
 
-- Commit only when asked; push only when asked. Never force-push `main`.
+- Commit finished, verified work as it goes (the owner, 2026-12-02: "just commit as needed");
+  push only when asked. Never force-push `main`.
 - Commits are the owner's alone: no co-author lines, no tool or model names anywhere (commit
   messages, comments, docs). The commit email is the GitHub no-reply address in this repo's git
   config. The hooks enforce this (`git config core.hooksPath tools/hooks` on a fresh clone).

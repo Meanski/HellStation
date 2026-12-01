@@ -2049,3 +2049,49 @@ town reaches Act 3 on the retail heap, not Act 5. The fight benchmark is unchang
   moves, 0 reports (`paddrive.py npc` now backs out of every level of an NPC's menu: one met
   before has no speech to skip, and the second ✕ opened his topics).
 
+## 2026-12-02 (later): tile libraries freed by use; town to town reaches Act 5 again; the "mercenary's sprites" were Tyrael's
+
+**In short: at an act change the port now frees exactly the tile libraries no room points at,
+on client or server, instead of all of them (unsafe) or none (0.4 MB an act). Town to town
+on the retail heap reaches Act 5 again, and the all-acts sanitizer sweep is clean with it.
+A correction to this morning's entry: the 1.8 MB of sprites "kept as raw files" is not the
+Act 2 mercenary. It is Tyrael's two files in Act 4's town, known since 2026-11-27.**
+
+- **The correction.** The `1,778 KiB in 5 from SpriteCache.cpp:889` tally came from the Linux
+  sweep's logs while standing in the Pandemonium Fortress (monster 367, Tyrael, in the
+  `where` list beside the mercenary, 338). A PS2 run of Acts 1-3 with fights and a log line
+  for every such load of 32 KiB or more (`sprite cache: kept as read`, `dcc_timing.cpp`)
+  printed none. SpriteCache.cpp:0x379 is the path for sprite files that aren't DCC; the
+  mercenary's are DCC. So there is no mercenary lever; the slow stretch of sprite reloads
+  seen this morning is unexplained.
+- **Who holds a tile library.** A room's 32 slots (`pRoomEx->apTiles`, filled by
+  `DRLGROOMEX_InitTileData`, read whenever the room is tiled, kept while it is untiled), and
+  one town file per act in `pDrlg->apTileProjects` (Acts 1-3). `LVLTBLS_LoadLvlTypeTileLibraries`
+  would hold more but isn't called in the game. The client also loads an act's whole set
+  ahead (`CLIENT_AllocAct`) and keeps no pointer.
+- **The fix** (`overrides/tile_library_trim.cpp`): wraps on `DRLGROOMEX_InitTileData` and
+  `DRLGROOMEX_FreeDrlgRoomEx` (the one place a room's memory is freed) keep a set of the
+  rooms whose slots are filled. `hs_tile_libraries_trim`, from the act-change flush, frees
+  each library that no such room has in a slot and that isn't one of the three town files,
+  with the game's own calls (`TILECMP_FreeTileCache`, `FINDTILE_FreeHashTable`). The server
+  does destroy the rooms of an act it has left: the set held 47-153 rooms throughout.
+  `HS_ACT_CHANGE_FREES_TILE_LIBRARIES` is gone.
+- **Numbers, PS2, retail heap.** Town to town, Acts 1-5: arrived in all five (this morning's
+  build stopped entering Act 4). Freed at the four act changes: 44 of 86 libraries, 56 of
+  104, 42 of 82, 30 of 80. With fights (`drive.py acts 4`): 43 of 86 and 75 of 105 freed,
+  heap in use after each act change 21.1 and 21.0 MB.
+- **Still open: Kurast to the Spider Forest.** That route stops there (`malloc(231 KiB)`,
+  626 KiB free, largest piece 181 KiB). It did before this morning's change too. Act 3's
+  town alone has 24.5 of 24.8 MB in use.
+- **The low-memory valve frees them too** (`hs_tile_cache_give_way`): with under 640 KiB
+  free, first the unused libraries (at most once in 256 frames), then old tiles as before.
+  No run reached that naturally, so it was forced (threshold raised to 8 MB for one run):
+  in Act 1's town 44 of 62 libraries went (286 KiB of headers down to about 90), the
+  waypoint to the Black Marsh and a fight ran on 14-20 libraries, no halt, no TLB miss in
+  `pcsx2.log`. A room that wants a freed library loads it again.
+- **Linux, all-acts sanitizer sweep** (`ACTS=1 tools/port/sanitize-sweep.sh 3`): three runs of
+  three through all five acts (9 arrivals each; 7, 2 and 4 fights), libraries freed at all
+  four act changes each run (43, 75, 21 and 27 in the first), 0 sanitizer reports, no crash.
+- **ps2client** is built natively and on PATH; its `-t` is an idle timeout, so
+  `run-ps2link.sh` times the run itself.
+
