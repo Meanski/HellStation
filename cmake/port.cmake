@@ -140,6 +140,9 @@ set(HS_PORT_WRAPS
     "D2Client|Source/D2Client/Sound/SoundHdr.cpp|_ZN8D2Client5Sound8SoundHdr22SOUNDHDR_LoadSoundFileEiii"
     # Not a definition: Codec.cpp's calls to memset (overrides/dcc_clear.cpp).
     "D2CMP|Source/D2CMP/SRC/Codec.cpp|memset"
+    # Which rooms hold tile libraries, so unused ones can go at an act change (overrides/tile_library_trim.cpp).
+    "D2Common|Source/D2Common/Drlg/Drlg.cpp|_ZN8D2Common4Drlg23DRLGROOMEX_InitTileDataEP12D2RoomExStrc"
+    "D2Common|Source/D2Common/Drlg/DrlgRoom.cpp|_ZN8D2Common4Drlg8DrlgRoom25DRLGROOMEX_FreeDrlgRoomExEP12D2RoomExStrc"
     # Not a definition: D2WinFont.cpp's calls to D2GFX_DrawSolidRectEx, the box behind every
     # tooltip (overrides/controller_overlay.cpp notes where the last one went).
     "D2Win|Source/D2Win/Src/D2WinFont.cpp|_ZN5D2gfx5D2GFX21D2GFX_DrawSolidRectExEiiiimj"
@@ -280,10 +283,6 @@ function(hs_port_link target)
         endif()
         # Debugging: a timer-sampling profiler and memcpy/memset caller counts
         # (backend/ps2/profiler.cpp), logged every 250 frames.
-        option(HS_ACT_CHANGE_FREES_TILE_LIBRARIES "At an act change free every tile library (0.4 MB an act visited; the game server keeps pointers into them)" OFF)
-        if(HS_ACT_CHANGE_FREES_TILE_LIBRARIES)
-            target_compile_definitions(hs_overrides PRIVATE HS_ACT_CHANGE_FREES_TILE_LIBRARIES=1)
-        endif()
         option(HS_PS2_PROFILE "PS2 debugging: sample the EE at vertical blank, count memcpy callers" OFF)
         if(HS_PS2_PROFILE)
             target_compile_definitions(hs_backend PRIVATE HS_PROFILE)

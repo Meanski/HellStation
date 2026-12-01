@@ -361,6 +361,12 @@ HS_CODEC_CC D2AsyncData_Line0x128* STRUCT_AllocAsyncData_Line0x128(D2PoolManager
             }
         }
     }
+    // A sprite file kept as read (SpriteCache.cpp:0x379: not a DCC): which, and how big.
+    if (nLine == 0x379 && nReadSize >= 32 * 1024) {
+        static unsigned s_raw;
+        if (s_raw++ < 96) hs_log("sprite cache: kept as read: %s, %u KiB from offset %u", szText1 ? szText1 : "?",
+                                 (unsigned)(nReadSize >> 10), (unsigned)nFileOffset);
+    }
     D2AsyncData_Line0x128* r = hs_orig_STRUCT_AllocAsyncData(pMemory, szText1, bAsync, nFileOffset, nReadSize, pReadBuffer,
                                                               pCallback, nPriority, szText2, nLine);
     if (g_pre.on && g_pre.thread == (int)hs_thread_id()) {  // the decode never came: give the frames back

@@ -104,13 +104,14 @@ extern "C" void hs_tile_cache_empty(void) {
     c->pNodeBuffer = nullptr;
 }
 
+extern "C" unsigned hs_tile_libraries_trim(int);
 extern "C" void hs_tile_cache_give_way(void) {
     constexpr size_t kTightFree = 640u << 10;                               // trigger: less than this free
     constexpr int kFloor = 768 << 10, kStep = 384 << 10;                    // keep at least this; free this much a time
     static unsigned s_frame, s_times, s_bytes;
     if (!hs_heap_room || (++s_frame & 3)) return;
     D2LRUCacheStrc* c = &hs_D2CMP_gSpriteCacheLru;
-    if (!c->pNodeBuffer || c->nBytesUsed <= kFloor) return;
+    if (!c->pNodeBuffer) return;
     size_t freeBytes = 0, largest = 0;
     if (!hs_heap_room(&freeBytes, &largest)) return;
     // By bytes free alone: tiles are 9 KiB blocks, and freeing them doesn't mend a heap
@@ -118,6 +119,14 @@ extern "C" void hs_tile_cache_give_way(void) {
     // every fourth frame with 1.2 MB free and held the cache at its floor).
     (void)largest;
     if (freeBytes >= kTightFree) return;
+    // First the tile libraries no room uses (the client loads an act's whole set ahead;
+    // a room that wants one later loads it again): at most once every 256 frames.
+    static unsigned s_trimmed;
+    if (s_frame - s_trimmed >= 256 || !s_trimmed) {
+        s_trimmed = s_frame;
+        if (hs_tile_libraries_trim(1)) return;
+    }
+    if (c->nBytesUsed <= kFloor) return;
     int before = c->nBytesUsed, guard = 0;
     while (c->nCount > 0 && c->nBytesUsed > kFloor && before - c->nBytesUsed < kStep && guard++ < 4096)
         D2CMP::SRC::LRUCache::LRUCACHE_FreeEntry(c, nullptr);

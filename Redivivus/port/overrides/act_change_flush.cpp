@@ -8,9 +8,9 @@
 // of memory going from Act 2 to Act 3 (PORTING_LOG, 2026-11-26).
 //
 // The wrap (CLIENT_AllocAct is called from SCmd.cpp, outside Game.cpp): when an
-// act is loaded already, free it first, then do what the game's own shutdown
-// empty the tile cache (its tiles are the old act's floors and walls; the tile
-// libraries themselves stay, see below), and let the generated function load the
+// act is loaded already, free it first, then
+// empty the tile cache (its tiles are the old act's floors and walls), free the
+// tile libraries no room uses (see below), and let the generated function load the
 // new act's tiles. Then the sprite cache is
 // emptied the way the game empties it at shutdown (cancel unfinished loads,
 // evict least recently used first), and the PS2 heap holds up to 3 MB at its top for
@@ -35,7 +35,6 @@ extern "C" HS_FC void hs_orig_CLIENT_AllocAct(uint8_t nActNo, int32_t nMapSeed, 
     __asm__("hs_orig__ZN8D2Client4GAME4Game15CLIENT_AllocActEhiij");
 extern D2DrlgActStrc* hs_sgpDrlgAct __asm__("_ZN8D2Client4GAME4Game10sgpDrlgActE");
 extern "C" HS_SC void hs_FreeAct(D2DrlgActStrc*) __asm__("_ZN8D2Common7DUNGEON7Dungeon7FreeActEP13D2DrlgActStrc");
-extern "C" HS_SC void hs_SPRITECACHE_Init(int bFreeAll) __asm__("_ZN5D2CMP3SRC11SpriteCache16SPRITECACHE_InitEi");
 extern "C" HS_SC void hs_GFX_InitLRUCache(D2PoolManagerStrc*, uint32_t)
     __asm__("_ZN5D2CMP3SRC11SpriteCache16GFX_InitLRUCacheEP17D2PoolManagerStrcj");
 // The sprite cache: its control block (a static of SpriteCache.cpp, globalized
@@ -48,6 +47,7 @@ extern "C" HS_SC void hs_SPRITECACHE_CancelPendingLoads() __asm__("_ZN5D2CMP3SRC
 extern "C" HS_FC D2SpriteCacheEntryStrc* hs_SPRITECACHE_EvictEntry(D2GfxMemoryStrc*, D2SpriteCacheEntryStrc*, uint32_t)
     __asm__("_ZN5D2CMP3SRC11SpriteCache22SPRITECACHE_EvictEntryEP15D2GfxMemoryStrcP22D2SpriteCacheEntryStrcj");
 extern "C" void hs_tile_cache_empty(void);  // d2cmp.cpp: every cached tile freed, and the cache's node table
+extern "C" unsigned hs_tile_libraries_trim(int bFree);  // tile_library_trim.cpp
 extern "C" void hs_panel_art_flush(void);  // panel_art_lazy.cpp
 extern D2PoolManagerStrc* hs_tile_lru_pool;
 // The PS2 heap's hold (backend/ps2/memory.cpp); absent elsewhere.
@@ -73,27 +73,22 @@ HS_FC void CLIENT_AllocAct(uint8_t nActNo, int32_t nMapSeed, int32_t nAutomap, u
         size_t before = in_use();
         hs_FreeAct(hs_sgpDrlgAct);
         hs_sgpDrlgAct = nullptr;
-        // The tile cache is emptied; the tile libraries stay. Freeing them too
-        // (SPRITECACHE_Init(1), as this did until 2026-12-02) pulled them out from under
-        // the game server, which runs in this process, built the new act's levels before
-        // this packet arrived, and keeps every act it has made until the game ends: its
-        // rooms hold pointers to the libraries (pRoomEx->apTiles) and to their tiles.
-        // The all-acts sweep faulted in FINDTILE_Lookup under GAME_OnClientRoomChange on
-        // arriving in Act 3 (PORTING_LOG, 2026-12-02); on the PS2 the same lookups read
-        // freed memory that usually still held the old contents.
+        // The tile cache is emptied, and the tile libraries no room uses are freed
+        // (tile_library_trim.cpp). Freeing every library (SPRITECACHE_Init(1), as this
+        // did until 2026-12-02) pulled them out from under the game server, which runs
+        // in this process, built the new act's levels before this packet arrived, and
+        // whose rooms hold pointers to the libraries (pRoomEx->apTiles) and to their
+        // tiles: the all-acts sweep faulted in FINDTILE_Lookup under
+        // GAME_OnClientRoomChange on arriving in Act 3 (PORTING_LOG, 2026-12-02); on
+        // the PS2 the same lookups read freed memory that usually still held the old
+        // contents.
         // Then the cache is set up again as the game first did: emptying it alone
         // (LRUCACHE_FreeAll, no fresh node table) halted at the next tile drawn
         // (LRUCache.cpp line 0x9f, no free node) on the first act change it was tried
         // on; why isn't known. The old node table is freed, which the generated
         // re-init leaked (80 KiB an act change).
-#if defined(HS_ACT_CHANGE_FREES_TILE_LIBRARIES)
-        // The old way (cmake -DHS_ACT_CHANGE_FREES_TILE_LIBRARIES=ON): about 0.4 MB more
-        // room per act visited (town to town reached Act 5 with it, Act 3 without), at
-        // the price above.
-        hs_SPRITECACHE_Init(1);
-#else
         hs_tile_cache_empty();
-#endif
+        hs_tile_libraries_trim(1);
         hs_GFX_InitLRUCache(hs_tile_lru_pool, hs_tile_lru_bytes);
         hs_panel_art_flush();
         size_t afterTiles = in_use();
