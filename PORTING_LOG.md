@@ -1901,3 +1901,151 @@ In short: two captures of the current build for the README, cropped to the game'
 `docs/devlog/2026-11-29-main-menu.png` (the LoD main menu with the pad's `✕ Select` prompt) and
 `docs/devlog/2026-11-29-rogue-encampment.png` (the owner's level 96 Sorceress in the Rogue
 Encampment, retail heap). PCSX2 window captures, scaled to 1280 wide.
+
+## 2026-12-01: before the console: the BIOS's FILEIO patched, the disc cache sized to the IOP, a no-data screen
+
+**In short: three things a console would have met and PCSX2 hid. The BIOS's file module has two
+documented faults (a delete makes a folder; `getstat`/`dread` race with other transfers) and
+ps2sdk's patch for them is now applied at boot, with a delete checked in the log. The IOP disc
+cache no longer takes a fixed 1 MiB: it leaves 320 KiB for the modules that load after it, so a
+loader with its own IOP modules (OPL) shrinks the cache instead of starving the pad. And an ELF
+started with no data in reach says so on the screen. The Linux builds link again.**
+
+- **FILEIO.** The 2026-11-25 entry left "unlink makes a folder" unsettled between the RPC
+  number and the module. It is the module: ps2sdk's `fileio.h` marks `fioRemove` "broken; falls
+  through to the next case (mkdir)", and `fioGetstat`/`fioDread` "unstable; does not suspend
+  interrupts prior to performing DMA transfers on the IOP side"; `sbv_patches.h` has
+  `sbv_patch_fileio()` for both. The second fault never shows in PCSX2 and is the kind that
+  would on a console: our sound and cache RPCs run on other threads while the game stats
+  files. `main()` applies the patch before the first file call and logs
+  `FILEIO check: patch applied, delete ok (remove returned -1)` on a `host:` boot (it creates
+  and deletes `hsroot/hs-delete-check` and looks). PCSX2's `host:` answers -1 for a delete that
+  worked, so `hs_file_delete` on the EE now judges by the file being gone, and removes a
+  folder an unpatched FILEIO would leave. Card deletes stay on `mcDelete`. A disc boot logs
+  `FILEIO check: patch applied` and reaches town as before.
+- **The disc cache and the IOP's memory.** On a disc boot the IOP's largest free block is
+  1,405 KiB when the cache is first used (now logged: `disc: 1024 KiB read cache on the IOP
+  (its largest free block was 1405 KiB)`); after it, sound came up with 387 KiB free and
+  PADMAN loaded after that. OPL keeps its disc emulation and USB or network modules on the IOP,
+  so less is free there; a fixed 1 MiB would either fail (no cache) or leave nothing for
+  PADMAN. The cache is now `(largest free - 320 KiB) / 64 KiB` windows, 16 at most, off below
+  2. A first try with a 704 KiB reserve cut PCSX2's cache to 640 KiB, which is how the 1,405
+  was measured. How much OPL leaves is unknown until the console: read that log line.
+  A slip of mine on the way, caught by a last disc boot: the reply's two new fields were
+  written before `sceCdSearchFile` had read the file name from the same bytes, so no file was
+  found and every read went round the cache: town from the disc took 34.3 s (11.0 s on the
+  commit before, 11.4 s fixed). The EE now logs a file the cache can't find.
+- **No data.** `d2data.mpq` is looked for before the game starts; without it the crash screen
+  reads `HellStation stopped: no d2data.mpq at host:data: boot by ps2link or disc image` (seen
+  in PCSX2 with the data link pointed nowhere). Before, the game halted somewhere in Storm.
+- **The Linux builds.** `build-linux-nodbg` hadn't linked since 2026-11-27 (a 0-byte `d2`), and
+  not for memory: `check-imports.sh` rejected the three weak `hs_` hooks only the PS2 backend
+  defines (`hs_audio_store_take/put`, `hs_heap_hold_big`). Weak undefined `hs_` names are now
+  allowed. The UBSan build (`-g1`) links too, with the owner's containers up.
+- **The all-acts sweep** then faulted on Linux at the Act 1 -> 2 change, in the exact-size
+  allocator's own test for "is this block mine" (`ours()` reads the 16 bytes before a pointer;
+  `FreeAct` freed a pooled block at the start of a mapping, 0x44b00000, and the page before
+  can't be read). Always readable on the EE, so not a PS2 fault. Off the EE a header that would
+  start in the page before is now tried through the kernel first (`hs_mem_readable`: a write
+  into a pipe; `mincore` says yes for a reserved page). With that the sweep went through all five acts once (9 arrivals,
+  7 fights, 0 alignment reports), then crashed in two of the next three runs; those crashes
+  are the next entry. The sweep now starts every run from the same save (`Save.start` beside
+  `Save`): a run that ends in another act used to leave the next one starting there.
+- **Controller (small, while checking the baseline; the scheme is still paused for a real
+  pad).** The character panel's four `+` buttons are focus targets when there are points to
+  spend (`gaStatScreenButtons`, globalized; the rects `INPUT_StatScreenMouseDown` tests): on a
+  level 1 test character with 20 points, ✕ took Strength 30 -> 31 and Dexterity 20 -> 22, 17
+  left (PCSX2). With points to spend the focus starts there, and `SELECT` sits beside the
+  game's own level-up button in the world (Select opens the skill tree instead when only skill
+  points are waiting). The D-pad now hops from thing to thing and takes an empty cell only
+  when nothing else lies that way; the left stick goes cell by cell (controller.md's design; an
+  empty bag used to put nine cells between the bag and the character panel). An item's prompts
+  are drawn as one more line of the game's own tooltip, on the side away from the item (a wrap
+  on D2WinFont.cpp's calls to `D2GFX_DrawSolidRectEx` notes the tooltip's box), instead of
+  over the grid. `L1 Mercenary` moved off the hero's name, and ○ sits beside the character
+  panel's close button. The test character is a local fixture (a level 1 save given points by
+  `tools/port/d2s-points.py`, in its own run folder `build-ps2-pad`; not in the repo). Screenshots (PCSX2, the test character):
+  `docs/devlog/2026-12-02-pad-level-up-hint.png` (`SELECT` beside New Stats),
+  `docs/devlog/2026-12-02-pad-stat-points.png` (`✕ Add` on Strength, 19 points left),
+  `docs/devlog/2026-12-02-pad-tooltip-prompts.png` (`✕ Pick up  △ Use` on a scroll's tooltip).
+- A native `ps2client` is built (github.com/ps2dev/ps2client, `make`, on PATH). Its `-t` is
+  an idle timeout (no console output or `host:` request for that long), not the run's
+  length, so `run-ps2link.sh` now stops it after `--seconds` itself and gives `-t 120` to
+  catch a hung console. The script is still untested for want of a console.
+
+## 2026-12-02: what the all-acts sweep's crashes were: sprites decoded on the I/O thread, tile libraries freed under the server
+
+**In short: two faults of ours, both found by the Linux sweep and both live on the PS2. Sprite
+loads the game asks for "in the background" finished on Storm's I/O thread, whose last step
+evicts sprites from the cache while the drawing thread can be in the middle of a cache call
+(counted on the PS2: 3 of 45 in one town load); they now run on the asking thread. And the
+act-change flush freed every tile library while the game server, in the same process, kept
+pointers into them; it now empties only the tile cache. The price of the second: town to
+town reaches Act 3 on the retail heap, not Act 5. The fight benchmark is unchanged by the first: 141.7 and 130.0 s with it, 137.3 and
+145.4 s without.**
+
+- **Seen**: Linux, `free(): invalid pointer` under `SPRITECACHE_EvictEntry` in two fights;
+  Linux, a fault in `FINDTILE_Lookup` under the server's `GAME_OnClientRoomChange` on arriving
+  in Act 3; PS2, a Fog halt at SpriteCache.cpp line 0x993 (`SPRITECACHE_Query`: the cache's free
+  list empty while its count says there is room) in a Cold Plains fight. None is an alignment
+  report; all are heap or list corruption.
+- **Sprite decodes off the drawing thread.** DCC loads go through
+  `STRUCT_AllocAsyncData_Line0x128(..., bAsync = 1, ...)` (SpriteCache.cpp:0x3da) with
+  `SPRITECACHE_DecodeFrameByIndex` as the completion, which Storm calls on its I/O thread:
+  decode, then `SPRITECACHE_FreeMemory` -> `SPRITECACHE_EvictEntry`, whose list handling takes
+  no lock (only the byte counter does). Since 2026-11-27 that thread runs above the game's on
+  the EE, and on Linux threads pre-empt freely. A counter in the decode wrap
+  (`overrides/dcc_timing.cpp`, with `sprite_frame_check.cpp` marking when the drawing thread
+  is inside `SPRITECACHE_GetOrLoadSprite`) logged, on the PS2, `45 such decodes, 3 of them
+  while it was`. This is very likely what the 2026-11-25 "frame block freed during its load"
+  crashes were too. Fix: in the `STRUCT_AllocAsyncData_Line0x128` wrap a background request
+  with that completion is made a same-thread one (`bAsync = 0`), the path the game's CEL loads
+  already take (0x369). After it: no decode off the drawing thread in an all-acts PS2 run
+  (512+ loads moved). The counter stays in the log (`sprite decode on thread`).
+  The fight benchmark (`tools/port/fight-bench.sh`, two runs each way; a file `sprite-async`
+  beside the ELF keeps the old behaviour for such comparisons): 141.7 and 130.0 s on the asking
+  thread, 137.3 and 145.4 s in the background, where 16 of 120 and 16 of 153 background
+  decodes landed while the drawing thread was inside the cache.
+- **Tile libraries freed under the server.** `overrides/act_change_flush.cpp` called
+  `SPRITECACHE_Init(1)` at the client's act change: the tile cache, then `TileProjects::Free()`,
+  every library. But the server builds the new act's levels before the client hears of it, and
+  keeps every act it has made until the game ends (`D2Game` Level.cpp:363 allocates, only
+  Server.cpp:762 frees); its rooms hold the libraries' hash pointers (`pRoomEx->apTiles`,
+  read by `DRLG_FindHTile` -> `TILEPROJECT_LookupTilesInAllProjects`) and tile entries. On
+  Linux that faulted; on the PS2 the lookups read freed memory, which usually still held the
+  same bytes because the client loads the same libraries again straight after (16 of 16 route
+  runs "worked"). Going back to an act visited earlier would read memory long since reused.
+  Fix: the flush frees the cached tiles (`LRUCACHE_FreeAll`, which tells each library entry)
+  and the cache's node table, sets the cache up again, and leaves the libraries. Emptying
+  without setting up again halted at the next tile drawn (LRUCache.cpp 0x9f on the PS2, a null
+  write on Linux); why isn't known, the re-init is what ran before. The node table used to
+  leak, 80 KiB an act change.
+- **What keeping the libraries costs** (PS2, retail heap, town to town): heap in use after
+  each act change 21.0, 22.2, 22.7 MB, libraries 1,145 KiB by Act 4, where it runs out
+  (a 44 KiB request, 70 KiB free). With the libraries freed it reached Act 5. The old
+  behaviour is a build option, `-DHS_ACT_CHANGE_FREES_TILE_LIBRARIES=ON`, for the owner to
+  weigh: reach against reading freed memory. Act 1 -> Act 2 -> back to Act 1 -> a Cold Plains
+  fight ran clean with the libraries kept.
+- **The tile cache gives way** (`hs_tile_cache_give_way`, `overrides/d2cmp.cpp`, called
+  between frames): with under 640 KiB free on the PS2 heap, 384 KiB of the oldest tiles are
+  freed through the cache's own `LRUCACHE_FreeEntry`, never below 768 KiB. In the Act 3 fight
+  it freed 1.3 MB over twelve steps and the fight still ran out, so it is a margin, not a
+  cure. A first trigger ("or no free piece of 160 KiB") fired every fourth frame with
+  1.2 MB free: tiles are 9 KiB blocks and don't mend fragmentation.
+- **Where the Act 3 fight's memory goes**: with the owner's save, the Act 2 mercenary
+  (monstats 338). Its sprites are loaded "as cel" (`SPRITECACHE_GetOrLoadSprite(..., 1)`),
+  kept as raw files from SpriteCache.cpp:0x379: 1,778 KiB in 5 blocks at the failure, on top
+  of 2,503 KiB of decoded sprites, against a 2,560 KiB cache. Not fixed. It is also what the
+  frame guard reloads over and over in a bad stretch (`sprite frame check:` 128 times in
+  250 frames that averaged 661 ms, Cold Plains, after Act 2 and back). Next lever for fights
+  and memory both: why a hireling's layers are converted, and whether they must be.
+- **A block freed twice is named**: the exact-size allocator marks a freed header and logs
+  `fog exact-size: block ... freed again` with a backtrace. It didn't fire in these runs.
+- **The sweep after both fixes** (`ACTS=1 tools/port/sanitize-sweep.sh 4`, Linux UBSan at the
+  PS2's 32 MB): three runs of three went through all five acts (9 arrivals each; 6, 10 and 10
+  fights), 0 alignment reports, no crash, no `freed again`, no decode off the drawing thread.
+  Before them two runs of three crashed. Still not covered: the stash, trading, other classes.
+  The pad sweep (`PAD=1`): Warriv by pad, the waypoint to the Black Marsh, 11 panel focus
+  moves, 0 reports (`paddrive.py npc` now backs out of every level of an NPC's menu: one met
+  before has no speech to skip, and the second ✕ opened his topics).
+

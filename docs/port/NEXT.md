@@ -8,6 +8,25 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-02: two heap-corruption faults fixed; town to town now stops at Act 4.** Sprite
+loads asked for "in the background" finished on Storm's I/O thread and evicted sprites under
+the drawing thread (they now run on the asking thread), and the act change freed tile
+libraries the game server still pointed into (it now frees only the cached tiles). Keeping
+the libraries costs about 0.4 MB an act visited: town to town reaches Act 3 and runs out
+entering Act 4 (a clean halt on the crash screen); `-DHS_ACT_CHANGE_FREES_TILE_LIBRARIES=ON`
+is the old trade. The big fight cost found on the way: the Act 2 mercenary's sprites are
+kept as raw files, 1.8 MB at a time (PORTING_LOG, 2026-12-02). **The owner decides**: reach
+(Act 5 town to town) against reading freed memory.
+
+**2026-12-01: three console-only faults closed before it arrives.** The BIOS's file module is
+patched at boot (deletes made folders; `getstat`/`dread` raced with our other IOP transfers,
+which PCSX2 never shows), the IOP disc cache sizes itself to what a loader like OPL leaves
+instead of taking a fixed 1 MiB ahead of the pad module, and an ELF with no data in reach says
+so on screen. The Linux builds link again (a too-strict import check, not memory), so the
+all-acts UBSan sweep runs again, and its crashes were two real faults (next paragraph;
+PORTING_LOG, 2026-12-01 and 2026-12-02). The character
+panel's stat buttons work by pad; the controller is otherwise still paused for a real pad.
+
 **2026-11-28: fights at town speed; the rare freeze found.** IOP cache hits are one DMA
 into the game's buffer (231 us, was 2.2 ms); fight frames average 44-48 ms like towns, so what's
 left is plain per-frame work that needs the console's cycle counts. The 1-in-4 route freeze was
@@ -61,23 +80,19 @@ is at best a third of it. The frame report now says where the main thread blocks
 timing only ranks changes, so **the console decides** what to optimise next.
 
 Open, in order:
-1. **Before the console arrives** (hardware.md, "To do before it arrives"): `run-ps2link.sh`
-   is written (untested); `host:` deletes over ps2link; the all-acts sweep
-   (`ACTS=1 tools/port/sanitize-sweep.sh 3`) once the Linux UBSan build links again, to see the
-   sprite-cache guard fire where the use-after-free crashed and to reach acts 3-5, the stash,
-   trading, other classes; **memory across acts**: the all-acts route on the PS2 now gets
-   to Lut Gholein and runs out there with the heap full (PORTING_LOG, "the act-change loading
-   screen", "clearing out at act changes"): town-to-town now reaches Act 3 every time and
-   fails in Act 4's town, Tyrael's two sprite files (789 + 825 KiB) short by about 50 KiB of
-   contiguous heap; options in that entry); optionally
-   a `mass:` (USB) data path.
+1. **Before the console arrives** (hardware.md, "To do before it arrives"): `run-ps2link.sh` is
+   untested until then (a native `ps2client` is built and on PATH); widen the all-acts sweep (`ACTS=1 tools/port/sanitize-sweep.sh 3`) to the stash,
+   trading and other classes; **memory across acts**: town to town reaches Act 3 with the
+   tile libraries kept (Act 5 with them freed, unsafely), and a fight with the Act 2 mercenary
+   along can run the heap out (its sprites: PORTING_LOG, 2026-12-02);
+   optionally a `mass:` (USB) data path.
 2. **On the console**: the first-boot checklist in hardware.md (CPU check, address errors,
    sound, speed, memory), then the controller by hand.
 3. **Controller, left for a real pad**: the owner's four decisions (controller.md, "For the
    owner to decide"; built on the proposed defaults); feel tuning; a real cube recipe through
-   Transmute (the button's click isn't confirmed); gambling; the character panel's stat
-   buttons (needs a save with points); ✕ on a wandering NPC from ~220 px once didn't open the
-   menu; some prompts overlap game text (skill popup's bottom row, the vendor grid); step 6
+   Transmute (the button's click isn't confirmed); gambling; the skill tree's ✕ Learn with
+   points to spend; ✕ on a wandering NPC from ~220 px once didn't open the
+   menu; some prompts overlap game text (skill popup's bottom row, the vendor grid; item prompts now ride the game's tooltip); step 6
    (`input.ini` rebinding, SDL GameController for the Linux build).
 4. Then the parked list under "Next" (sound encoding, memory for speed, fights, disc loads).
 
@@ -285,7 +300,8 @@ HSB=build-ps2-os tools/port/drive.py hunt 14                     # 14 rounds of 
   times with ~3.9 GB free). `build-linux-nodbg` is configured with `-g0` and links fine. Town smoke
   on it: run the binary as `tools/port/run-linux.sh` does (that script hard-codes `build-linux/d2`)
   with `HS_INPUT_SCRIPT=/src/tools/port/scripts/rogue-encampment.txt`, 900 s; last pass 22,200
-  frames, no halt. Don't stop the owner's containers without asking.
+  frames, no halt. Don't stop the owner's containers without asking. Both `build-linux-nodbg`
+  and `build-linux-asan` (`-g1`) linked on 2026-12-01 with the owner's containers up.
 
 ## Gotchas that cost hours (don't relearn them)
 
