@@ -115,6 +115,8 @@ extern "C" void hs_tile_cache_give_way(void) {
     if (!c->pNodeBuffer) return;
     size_t freeBytes = 0, largest = 0;
     if (!hs_heap_room(&freeBytes, &largest)) return;
+    // How broken up the heap is, beside the frame report: what is free, and its largest piece.
+    if (!(s_frame & 255)) hs_log("heap room: %u KiB free, largest piece %u KiB", (unsigned)(freeBytes >> 10), (unsigned)(largest >> 10));
     // By bytes free alone: tiles are 9 KiB blocks, and freeing them doesn't mend a heap
     // that has room in small pieces (tried with "or no free piece of 160 KiB": it ran
     // every fourth frame with 1.2 MB free and held the cache at its floor).
@@ -142,8 +144,7 @@ extern "C" void hs_tile_cache_give_way(void) {
 // to fail): the tile libraries no room uses and every cached tile are freed, and the
 // request is tried again. A level load is where the heap runs out, and no frame ends
 // during one, so the valve above never gets its turn there. Only on the main thread
-// (another thread's request can land while the main thread is drawing a tile), and
-// not for the tile cache's own requests (it is in the middle of adding an entry).
+// (another thread's request can land while the main thread is drawing a tile).
 // A freed tile is decoded again when next drawn; a freed library is loaded again by
 // the room that wants it.
 extern "C" { extern const char* volatile hs_fog_request_file; extern volatile int hs_sprite_main_thread; }
@@ -152,13 +153,15 @@ extern "C" int hs_heap_last_resort(size_t n) {
     static unsigned s_times;
     if (s_in || !hs_sprite_main_thread || hs_sprite_main_thread != (int)hs_thread_id()) return 0;
     const char* file = hs_fog_request_file;
-    if (file && strstr(file, "LRUCache")) return 0;
+    // The tile cache's own request (LRUCACHE_GetOrAlloc, line 0x84): the entry it is
+    // filling is already the newest in the list, with no buffer yet. It stays.
+    int keep = file && strstr(file, "LRUCache") ? 1 : 0;
     s_in = true;
     unsigned libs = hs_tile_libraries_trim(1);
     D2LRUCacheStrc* c = &hs_D2CMP_gSpriteCacheLru;
     int before = c->pNodeBuffer ? c->nBytesUsed : 0, guard = 0;
     if (c->pNodeBuffer)
-        while (c->nCount > 0 && guard++ < 8192) D2CMP::SRC::LRUCache::LRUCACHE_FreeEntry(c, nullptr);
+        while (c->nCount > keep && guard++ < 8192) D2CMP::SRC::LRUCache::LRUCACHE_FreeEntry(c, nullptr);
     int tiles = c->pNodeBuffer ? before - c->nBytesUsed : 0;
     s_in = false;
     if (!libs && tiles <= 0) return 0;

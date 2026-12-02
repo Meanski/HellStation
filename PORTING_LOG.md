@@ -2145,3 +2145,51 @@ fights are a decode storm: more sprite blocks on screen than the cache holds.**
   not there yet). The PS2 test save moved to Act 3 when a run got that far and the game
   saved; `hsroot/Diablo II/Save.start` (local) now holds the starting copy, as on Linux.
 
+## 2026-12-02 (night): three more tries at the long session's memory, one small fix kept
+
+**In short: a bigger sprite arena, a lower "big block" threshold in the heap and a sprite cap
+that follows Tyrael's files were each measured and dropped. The last resort now also serves
+the tile cache's own requests. The long route (fights in Acts 1 and 2, then Act 3) reaches
+the Act 3 fight every run and gets through it in some; what stops it changes with the
+monsters met, so single runs don't rank changes.**
+
+- **Kept: the last resort serves the tile cache's own request.** One run halted on a
+  38 KiB tile request with 198 KiB free while the tile cache itself held 2 MB: the last
+  resort skipped `LRUCache.cpp` requests. In `LRUCACHE_GetOrAlloc` the entry being filled
+  is already linked as the newest, with no buffer yet, so the last resort now frees every
+  entry but that one. Not seen firing since (no later run failed that way); the fight
+  benchmark on the build: 142.6
+  and 144.5 s in two runs, and one run that halted (next item).
+- **Dropped: sprite arena 3,072 KiB with the cap at 2,560** (the game allocates a decode
+  before it evicts, so at a full cache each new block goes to the heap). Blocks sent to the
+  heap fell from 100-340 a run to 15-58, as meant. But town to town, heap use in Act 2's
+  town peaked at 24,452 of 24,778 KiB (23,074-23,242 before): about 0.3 MB of margin on
+  the simplest route. On the long route two of four runs with it got through the Act 3
+  fight (none of two without), each with other changes alongside: not enough to pay for it.
+- **Dropped: the heap's top-placement threshold at 64 KiB** (`kTop`, 256 KiB). One run
+  ended with the heap packed full and no gap of 64 KiB (the aim), the next with 1,835 KiB
+  free in pieces up to 391 KiB while a single 513 KiB sprite direction was asked for.
+- **Dropped: the sprite cap lowered while Tyrael's raw files are loaded.** The premise
+  was wrong: the cache does count them (1,729 KiB held right after they loaded), so the
+  lower cap evicted Tyrael's own files.
+- **The benchmark fight can halt too.** One of today's seven runs of the seeded Black
+  Marsh fight halted: a 383 KiB sprite direction, and after the last resort freed 47
+  libraries and 1,673 KiB of tiles there were 3,092 KiB free with no piece over 365 KiB
+  (the freed room was parted by a few blocks of 3-40 KiB). In another run the last resort
+  fired once and the fight finished. None of last night's four runs halted.
+- **A number for it**: `heap room: N KiB free, largest piece M KiB` is logged every 256
+  frames (`hs_tile_cache_give_way`). In a normal benchmark run the heap is not broken up:
+  16 samples, 1.4-3.3 MB free, the largest piece 1.3-2.2 MB of it (lowest 792 KiB).
+- **Dropped: tiles and spilled sprites placed at the top of the heap** (with the blocks
+  of 256 KiB and up, no reservation). Same benchmark, on and off: mean largest piece
+  1,599 and 1,598 KiB, lowest 666 and 792 KiB; 144.5 and 142.6 s. No effect.
+- **What stops the long route, by run:** 224-244 KiB decoded directions with 1.8-2.0 MB
+  free in pieces under 170 KiB (twice); a 38 KiB tile with the heap full (fixed above);
+  a 106 KiB direction arriving in Act 4 after getting through Act 3 (twice, 1.3-1.4 MB
+  free in pieces under 120 KiB); a 12 KiB request with 247 KiB free in Act 4; a 513 KiB
+  direction in Act 3. A session that fights through three acts ends up within 1-2 MB of
+  the heap's size with that room in small pieces; the cures left are a smaller standing
+  footprint (the lists in NEXT.md: sound table, raw data tables, string tables) or
+  evicting sprites when a decode has no room, which froze the game when tried on
+  2026-11-20, before the I/O-thread race was fixed, and hasn't been tried since.
+
