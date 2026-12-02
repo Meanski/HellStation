@@ -493,6 +493,12 @@ namespace {
 extern "C" void hs_sound_cache_sample(bool report) __attribute__((weak));
 extern "C" void hs_sound_replay_report(void) __attribute__((weak));
 namespace {
+// What appending costs and to whom: time in the encoder and in the SPU2 writes, and
+// the longest single append, by the main thread and by the others (Storm's I/O
+// thread streams sound from there). Logged with the audio report.
+struct AppendCost { uint64_t encode, write, total; uint32_t calls, frames, longestMs; };
+AppendCost g_appendCost[2];
+uint64_t g_encodeTicks, g_writeTicks;
 void poll(bool force) {
     uint32_t now = hs_ticks_ms();
     if (!force && g_polled && now - g_lastPoll < kPollTicksMs) return;
@@ -509,6 +515,15 @@ void poll(bool force) {
         if (hs_sound_cache_sample) hs_sound_cache_sample(true);
         if (hs_sound_replay_report) hs_sound_replay_report();
         s_lastReport = now;
+        for (int t = 0; t < 2; t++) {
+            AppendCost& c = g_appendCost[t];
+            uint64_t f = hs_perf_frequency() / 1000;
+            if (c.calls)
+                hs_log("audio append, %s: %u calls, %u frames, %u ms in all (encoding %u, SPU2 writes %u), longest %u ms",
+                       t ? "other threads" : "main thread", (unsigned)c.calls, (unsigned)c.frames, (unsigned)(c.total / f),
+                       (unsigned)(c.encode / f), (unsigned)(c.write / f), (unsigned)c.longestMs);
+            c = AppendCost();
+        }
         int playing = 0, sounding = 0;
         for (Voice& v : g_voices) {
             if (!v.used || !v.playing) continue;
@@ -558,10 +573,14 @@ void write_groups(Voice& v, const int16_t* frames, uint32_t groups) {
         if (n > 1024) n = 1024;                          // one RPC
         for (int c = 0; c < v.channels; c++) {
             uint8_t* out = (uint8_t*)g_rpc + HSA_HEADER;
+            uint64_t t0 = hs_perf_counter();
             for (uint32_t i = 0; i < n; i++)
                 encode_block(v.enc[c], frames + (size_t)i * 28 * v.channels + c, v.channels,
                              block_flags(block + i, v.blocks), out + i * 16);
+            uint64_t t1 = hs_perf_counter();
             spu_write(v.ring[c] + block * 16, n * 16);
+            g_encodeTicks += t1 - t0;
+            g_writeTicks += hs_perf_counter() - t1;
             g_encodedBlocks += n;
         }
         frames += (size_t)n * 28 * v.channels;
@@ -763,7 +782,24 @@ void hs_audio_voice_reset(int id) {
     audio_unlock();
 }
 
+extern "C" volatile int hs_sprite_main_thread;
 void hs_audio_voice_append(int id, const int16_t* frames, uint32_t count) {
+    struct Timed {
+        uint64_t t0 = hs_perf_counter(), e0 = g_encodeTicks, w0 = g_writeTicks;
+        uint32_t frames;
+        ~Timed() {
+            AppendCost& c = g_appendCost[hs_sprite_main_thread == (int)hs_thread_id() ? 0 : 1];
+            uint64_t dt = hs_perf_counter() - t0;
+            c.total += dt;
+            c.encode += g_encodeTicks - e0;
+            c.write += g_writeTicks - w0;
+            c.calls++;
+            c.frames += frames;
+            uint32_t ms = (uint32_t)(dt * 1000 / hs_perf_frequency());
+            if (ms > c.longestMs) c.longestMs = ms;
+        }
+    } timed;
+    timed.frames = count;
     audio_lock();
     Voice* v = voice(id);
     if (!v) { audio_unlock(); return; }

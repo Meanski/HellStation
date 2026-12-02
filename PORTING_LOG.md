@@ -2535,4 +2535,24 @@ arrives. Sound, not sprites, is the lever for fights now.**
   (`backend/ps2/audio.cpp`: 35-70% of that encoding is of sound never played, NEXT.md's
   parked "lazy sound encoding"), all at a priority above the game's. Encoding off the I/O
   thread, or only just ahead of the play position, would take it out of the reads' way.
+- **Taking the wait away doesn't give the time back** (same day). Storm reads directly on
+  the asking thread when an archive's type is 0; a wrap kept the types at 0 for archives
+  no sound streams from, with the fake `SetFilePointer` + `ReadFile` made one step per
+  thread. The main thread's waits fell from 2,299 (16.1 s) to 137 (2.5 s) in the benchmark
+  fight, and the fight took 127.0 s for 129.5, frames 44.1 ms for 45.0: nothing. The EE is
+  one processor: the sound work runs at a higher priority and takes its time whether the
+  main thread is waiting on it or merely not running. (Putting a streaming archive's type
+  back to 0 as well broke the stream's own reads: `d2sfx.mpq: error 131` and an exit.)
+  Dropped, not kept: a thread-safety change for no measured gain.
+- **So it is the sound work itself** (the 21 s that `-ns` gives back). What is measured of
+  it (`audio append` lines, new in the 30 s audio report): Storm's I/O thread appends
+  about 300 chunks in 30 s of a fight, 9,300 frames and 9 ms each, 2.5 s in 30: 1.4 s in
+  the SPU2 encoder, 1.0 s in SPU2 writes (waiting on the IOP, which the game can use).
+  Four voices play throughout and 110-165 thousand frames a second are encoded, a
+  quarter to a third of them never played: the music and the area's ambience, long
+  sounds that stream since 2026-11-20 to keep them out of main RAM, unpacked from the
+  archive and encoded again for the SPU2 continuously, loops included.
+- **Open**: ambience loops kept encoded in SPU2 memory after their first pass (the
+  hardware loops them for nothing; 640 KiB of SPU2 memory already does this for short
+  sounds), and encoding only what will be played. Neither is started.
 

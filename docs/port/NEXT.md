@@ -25,7 +25,10 @@ buffers, power-of-two textures, palettes). The DCC decoder is not worth rewritin
 it is 1.3% of a fight (ground tiles are 17%; a decode's 13 ms is mostly the file read and
 the wait for it). Hitches are those waits, and half of the waiting is behind streamed
 sound on the I/O thread: sound off is 108.7 s for 129.5 (PORTING_LOG, 2026-12-03, evening).
-Next for fights: sound encoding out of the reads' way. Side
+Moving the waits off the main thread gave nothing back (one processor): it is the sound
+work itself, continuous streams of music and ambience unpacked and encoded again for the
+SPU2. Next for fights: ambience loops kept encoded in SPU2 memory, and no encoding of what
+won't play. Side
 job: cold data out of RAM (string tables 1.2 MB, raw tables 2.1 MB). Act 4's town needs
 Tyrael's 1.8 MB of files somewhere other than the sprite arena.
 Parked, the owner undecided: fewer facings and no auras while the cache thrashes.
