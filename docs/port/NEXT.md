@@ -21,8 +21,11 @@ behind `gs-renderer`: the ground is GS quads under the software frame, about 6 m
 town frame given back (PORTING_LOG, 2026-12-03). Next: blended sprites and shadows on the
 GS (they blend against nothing now: black halos), the light grid, tiles' RAM copies freed; then ground tiles, then sprites (PORTING_LOG, 2026-12-02,
 "a hardware renderer", has the stages). Before stage 3, budget GS memory on paper (frame
-buffers, power-of-two textures, palettes). Side jobs: a faster DCC decoder (13.6 ms a
-decode now; profile first), cold data out of RAM (string tables 1.2 MB, raw tables 2.1 MB).
+buffers, power-of-two textures, palettes). The DCC decoder is not worth rewriting: profiled,
+it is 1.3% of a fight (ground tiles are 17%; a decode's 13 ms is mostly the file read and
+the wait for it). Hitches are those waits: look at the read path, not the decoder. Side
+job: cold data out of RAM (string tables 1.2 MB, raw tables 2.1 MB). Act 4's town needs
+Tyrael's 1.8 MB of files somewhere other than the sprite arena.
 Parked, the owner undecided: fewer facings and no auras while the cache thrashes.
 
 **2026-12-02 (evening): fights through all five acts in one session.** A sprite with no

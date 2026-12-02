@@ -2493,4 +2493,15 @@ none clean end to end; what is committed is the best of them.**
   three acts the heap has 1.3-2.8 MB free in pieces of 100-650 KiB, so the town's other
   sprites have nowhere to be. It is one character; the cure is his files (drawn from the
   GS as textures, or kept in a block set aside at the act change), not the cache's policy.
+- **The decoder isn't where a fight's time goes** (profile of the seeded benchmark fight,
+  software renderer, `build-ps2-osprof`, 134,416 samples over frames 1,000-3,750): ground
+  tiles 17% (`D2GFX_DrawTileAdvanced` 7.3, `DrawTileSimple` 5.9, the two lit-tile helpers
+  2.7, `GetIntensityFlagsForTile` 1.1), sound 3.4% (the SPU2 encoder 1.7, Storm's ADPCM
+  1.3, Huffman 0.4), the sprite blitter 1.0, and the DCC decoder 1.3% in all
+  (`CODEC_DecodeFramePixels` 0.6, `CODEC_DecompressAllFrames` 0.5, `CODEC_EncodeRLE` 0.1).
+  The 60 hottest places hold 28% of the samples; the rest is spread thin or idle. So a
+  decoder three times as fast would give back under 1% of a fight: the plan to rewrite
+  it is dropped. A decode's 13 ms on the wall is mostly not the decoder running: it is
+  the file read and the wait for the thread that does it, which is also what the
+  hitches are (`main thread ... waits for other threads` in the frame report).
 
