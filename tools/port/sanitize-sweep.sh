@@ -5,6 +5,7 @@
 #   tools/port/sanitize-sweep.sh [hunts]       (default 10)
 #   PAD=1 tools/port/sanitize-sweep.sh [hunts] plays by pad steps (tools/port/paddrive.py):
 #                                              the controller's world, NPC, waypoint and panel paths
+#   TOWN=1 tools/port/sanitize-sweep.sh        the stash and two vendors' Trade screens by pad
 #   ACTS=1 tools/port/sanitize-sweep.sh [hunts] every act: its town, then a field area by waypoint
 #                                              with [hunts] rounds of fighting (drive.py acts)
 # Needs build-linux-asan, configured with -DREDIVIVUS_PORT_SANITIZE=ON (AGENTS.md)
@@ -46,6 +47,13 @@ if [ "${PAD:-}" = 1 ]; then
     "+190 pad l1" "+192 pad l1+l2" "+194 pad none" "+240 pad right" "+242 pad none" "+260 pad start" "+262 pad none"
   sleep 40
   echo "pad rounds on a monster: $(grep -c '^held cross' $B/hunt.out || true); panel focus moves: $(grep -c 'pad: panel focus' $B/run/hs.log || true); sanitizer reports: $(grep -c 'runtime error' $B/run/hs.log || true)"
+elif [ "${TOWN:-}" = 1 ]; then
+  # Town business by pad: the stash, then two vendors' Trade screens (sell, buy, tabs).
+  HSB=$B python3 tools/port/paddrive.py stash > $B/stash.out 2>&1 || true
+  HSB=$B python3 tools/port/paddrive.py vendor 154 > $B/vendor1.out 2>&1 || true
+  HSB=$B python3 tools/port/paddrive.py vendor 148 > $B/vendor2.out 2>&1 || true
+  echo "town: stash quick moves $(grep -c 'pad: quick move' $B/stash.out || true); shops opened $(cat $B/vendor1.out $B/vendor2.out | grep -c -- '-> panel' || true); panel focus moves: $(grep -c 'pad: panel focus' $B/run/hs.log || true); sanitizer reports: $(grep -c 'runtime error' $B/run/hs.log || true)"
+  tail -2 $B/vendor1.out; tail -2 $B/vendor2.out
 elif [ "${ACTS:-}" = 1 ]; then
   HSB=$B python3 tools/port/drive.py acts "$N" > $B/acts.out 2>&1 || true
   echo "acts: $(grep -c 'arrived' $B/acts.out || true) arrivals, $(grep -c '^attacked' $B/acts.out || true) attacks; sanitizer reports: $(grep -c 'runtime error' $B/run/hs.log || true)"

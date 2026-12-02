@@ -31,6 +31,15 @@
 #  define HS_FC __attribute__((__fastcall__))
 #endif
 
+// D2Win::D2WinAnimImage's link name. On i686 the two callback parameters' stdcall is
+// part of the mangled type; on the EE there is no such attribute (cmake/port.cmake
+// lists both for the wrap).
+#if defined(HS_FAKE_I386)
+#  define HS_ANIMIMAGE_SYM "_ZN5D2Win14D2WinAnimImageEiiiiP3DC6iPFiP12D2ControlMsgEP19FORMS_AnimFrameStrcjPFvPvE"
+#else
+#  define HS_ANIMIMAGE_SYM "_ZN5D2Win14D2WinAnimImageEiiiiP3DC6iPU7stdcallFiP12D2ControlMsgEP19FORMS_AnimFrameStrcjPU7stdcallFvPvE"
+#endif
+
 struct DC6;
 struct HsAnimFrame {  // FORMS_AnimFrameStrc (D2Win/D2WinAnimImage.h)
     DC6** ppBaseImage;
@@ -51,7 +60,7 @@ HS_FC DC6* hs_orig_IMAGE_LoadDC6(char* path, int32_t flags)
 HS_FC void hs_IMAGE_FreeImage(DC6* p) __asm__("_ZN5D2Win3Src12D2WinArchive15IMAGE_FreeImageEP3DC6");
 HS_FC void* hs_orig_D2WinAnimImage(int32_t x, int32_t y, int32_t w, int32_t h, DC6* pDC6, int32_t delay, void* onPress,
                                    HsAnimFrame* frames, uint32_t drawMode, void* onStateChange)
-    __asm__("hs_orig__ZN5D2Win14D2WinAnimImageEiiiiP3DC6iPFiP12D2ControlMsgEP19FORMS_AnimFrameStrcjPFvPvE");
+    __asm__("hs_orig_" HS_ANIMIMAGE_SYM);
 HS_FC int32_t hs_D2Win_Draw(void* pAnimImage) __asm__("_ZN5D2Win4DrawEP14D2WinAnimImage");
 }
 
@@ -117,10 +126,14 @@ void load_rows(ClassArt& c) {
     for (int row = 2; row < 5; row++) {
         HsAnimFrame& f = c.table[row];
         snprintf(path, sizeof path, "DATA\\GLOBAL\\ui\\FrontEnd\\%s\\%s%s", c.dir, c.prefix, kRowAnim[row]);
-        if (f.ppBaseImage && !*f.ppBaseImage) *f.ppBaseImage = hs_orig_IMAGE_LoadDC6(path, 0);
+        if (f.ppBaseImage && !*f.ppBaseImage) {
+            *f.ppBaseImage = hs_orig_IMAGE_LoadDC6(path, 0);
+            if (!*f.ppBaseImage) hs_log("class art: %s didn't load (row %d)", path, row);
+        }
         if (f.ppOverlayImage && !*f.ppOverlayImage) {
             strncat(path, "s", sizeof path - strlen(path) - 1);
             *f.ppOverlayImage = hs_orig_IMAGE_LoadDC6(path, 0);
+            if (!*f.ppOverlayImage) hs_log("class art: %s didn't load (row %d overlay)", path, row);
         }
     }
     c.loaded = true;
@@ -162,7 +175,7 @@ HS_FC DC6* hs_IMAGE_LoadDC6(char* path, int32_t flags) {
 
 HS_FC void* hs_D2WinAnimImage(int32_t x, int32_t y, int32_t w, int32_t h, DC6* pDC6, int32_t delay, void* onPress,
                               HsAnimFrame* frames, uint32_t drawMode, void* onStateChange)
-    __asm__("_ZN5D2Win14D2WinAnimImageEiiiiP3DC6iPFiP12D2ControlMsgEP19FORMS_AnimFrameStrcjPFvPvE");
+    __asm__(HS_ANIMIMAGE_SYM);
 HS_FC void* hs_D2WinAnimImage(int32_t x, int32_t y, int32_t w, int32_t h, DC6* pDC6, int32_t delay, void* onPress,
                               HsAnimFrame* frames, uint32_t drawMode, void* onStateChange) {
     void* image = hs_orig_D2WinAnimImage(x, y, w, h, pDC6, delay, onPress, frames, drawMode, onStateChange);

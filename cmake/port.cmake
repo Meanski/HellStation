@@ -113,6 +113,10 @@ set(HS_PORT_WRAPS
     "Storm|3rdparty/Storm/Source/SMem.cpp|_ZN5Storm6Source4SMem11SMemReAllocEPjjPcij"
     "D2Win|Source/D2Win/Src/D2WinArchive.cpp|_ZN5D2Win3Src12D2WinArchive13IMAGE_LoadDC6EPci"
     "D2Win|Source/D2Win/D2WinAnimImage.cpp|_ZN5D2Win14D2WinAnimImageEiiiiP3DC6iPFiP12D2ControlMsgEP19FORMS_AnimFrameStrcjPFvPvE"
+    # The same function as i686 names it: there the callbacks' stdcall is part of the
+    # mangled type. Without this entry the Linux build deferred the class art and never
+    # installed the draw that loads it (tools/port/check-wraps.sh now fails such a miss).
+    "D2Win|Source/D2Win/D2WinAnimImage.cpp|_ZN5D2Win14D2WinAnimImageEiiiiP3DC6iPU7stdcallFiP12D2ControlMsgEP19FORMS_AnimFrameStrcjPU7stdcallFvPvE"
     "D2CMP|Source/D2CMP/SRC/SpriteCache.cpp|_ZN5D2CMP3SRC11SpriteCache20GFX_InitCelDataCacheEP17D2PoolManagerStrcjjj"
     "D2CMP|Source/D2CMP/SRC/SpriteCache.cpp|_ZN5D2CMP3SRC11SpriteCache16GFX_InitLRUCacheEP17D2PoolManagerStrcj"
     "D2CMP|Source/D2CMP/SRC/SpriteCache.cpp|_ZN5D2CMP3SRC11SpriteCache27SPRITECACHE_GetOrLoadSpriteEP13D2GfxDataStrcii"
@@ -325,6 +329,9 @@ function(hs_port_link target)
                 COMMAND "${D2_ROOT}/tools/port/check-imports.sh" "$<TARGET_FILE:${target}>"
                 WORKING_DIRECTORY "${D2_ROOT}" VERBATIM)
         endif()
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${D2_ROOT}/tools/port/check-wraps.sh" i686-linux-gnu-nm "$<TARGET_FILE:${target}>"
+            WORKING_DIRECTORY "${D2_ROOT}" VERBATIM)
         # Fixed addresses, like the PS2's ELF: crash reports map straight to file:line.
         set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE OFF)
         target_link_options(${target} PRIVATE -no-pie)
@@ -332,6 +339,9 @@ function(hs_port_link target)
         set_target_properties(${target} PROPERTIES SUFFIX ".elf")
         # The EE link-name trap: fail if the port defines a symbol the toolchain's
         # libraries also define (Redivivus/port/include/hs_ps2_renames.h).
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${D2_ROOT}/tools/port/check-wraps.sh" mips64r5900el-ps2-elf-nm "$<TARGET_FILE:${target}>"
+            WORKING_DIRECTORY "${D2_ROOT}" VERBATIM)
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND sh -c "c=$(tools/port/ps2-collisions.sh '${CMAKE_BINARY_DIR}'); if [ -n \"$c\" ]; then echo \"symbol collisions with ps2sdk (add to hs_ps2_renames.h): $c\" >&2; exit 1; fi"
             WORKING_DIRECTORY "${D2_ROOT}" VERBATIM)

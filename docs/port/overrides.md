@@ -20,6 +20,8 @@ also something to report upstream.
 
 ## Wraps
 
+Every wrap must take: `tools/port/check-wraps.sh` runs after each port link and fails if a wrap's symbol left no `hs_orig_` name in the binary (a link name can differ between i686 and the EE: stdcall in a function-pointer parameter is part of the i686 mangling).
+
 Interposed rather than replaced (`HS_PORT_WRAPS`): before the module's archive is built, the
 definition in one object file is renamed to `hs_orig_<symbol>`; every caller outside that object
 reaches the hand-written wrapper, which calls the original.

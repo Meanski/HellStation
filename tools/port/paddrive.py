@@ -8,6 +8,7 @@ the controller's own log ("pad: target ...") says what the soft target picked.
   HSB=build-ps2-os tools/port/paddrive.py loot       # pick up what the soft target finds on the ground
   HSB=build-ps2-os tools/port/paddrive.py npc 150    # walk to a monstats NPC class (150 Kashya, 155 Warriv), talk, leave
   HSB=build-ps2-os tools/port/paddrive.py stash      # open the town stash (object 267), square the focused item across and back
+  HSB=build-ps2-os tools/port/paddrive.py vendor 154 # talk to a vendor (154 Charsi, 148 Akara), Trade: sell, buy, page tabs, leave
 
 Start the game first (run-pcsx2.sh or run-linux.sh with --script pad-town.txt / load-save-normal.txt).
 """
@@ -125,6 +126,32 @@ elif cmd == "npc":
         if not ctx or not ctx[-1].endswith("-> npcdialog"): break
         press("circle"); wait_frames(40)
     print("\n".join(l for l in log().splitlines()[-400:] if l.startswith("pad: context")))
+elif cmd == "vendor":
+    # Talk to a vendor (Act 1: Charsi 154, Akara 148, Gheed 147), open Trade (the menu's
+    # focus starts there), sell the bag's focused item, cross to the vendor's grid and
+    # buy what is under the focus, page its tabs, buy again, leave.
+    cls = int(sys.argv[2])
+    dx, dy = walk_to("monster", cls, near=12)
+    face(dx, dy); print("target:", last_target())
+    def ctx():
+        c = [l for l in log().splitlines() if l.startswith("pad: context")]
+        return c[-1].rsplit("-> ", 1)[-1] if c else ""
+    for _ in range(4):                      # speech, if any, then the menu, then Trade
+        if ctx().startswith("panel"): break
+        press("cross"); wait_frames(90)
+    if not ctx().startswith("panel"): sys.exit(f"the shop didn't open (context {ctx()})")
+    press("square"); wait_frames(40)        # sell from the bag
+    for _ in range(11): press("left"); wait_frames(12)   # over the edge to the vendor's grid
+    press("cross"); wait_frames(50)         # buy
+    for _ in range(3):
+        press("r1"); wait_frames(30)        # next tab
+        press("down"); wait_frames(12)
+    press("cross"); wait_frames(50)         # buy from that tab
+    press("l1"); wait_frames(30)
+    for _ in range(3):
+        if not ctx().startswith(("panel", "npcdialog")): break
+        press("circle"); wait_frames(40)
+    print("\n".join(l for l in log().splitlines()[-600:] if l.startswith(("pad: context", "pad: quick move", "pad: panel focus")))[-1500:])
 elif cmd == "stash":
     dx, dy = walk_to("object", 267, near=12)
     face(dx, dy); t = last_target(); print("target:", t)

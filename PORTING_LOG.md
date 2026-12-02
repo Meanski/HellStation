@@ -2193,3 +2193,35 @@ monsters met, so single runs don't rank changes.**
   evicting sprites when a decode has no room, which froze the game when tried on
   2026-11-20, before the I/O-thread race was fixed, and hasn't been tried since.
 
+## 2026-12-02 (late): the sweep widened to six classes and the stash; a wrap that never took on Linux
+
+**In short: new characters of six classes and the stash by pad are alignment-clean on the
+Linux sanitizer build. Making a Barbarian crashed there: one wrap's link name is different
+on i686, so the hook that loads class art on demand was never installed on Linux. The PS2
+was never affected. The build now fails when a wrap changes nothing.**
+
+- **`tools/port/class-sweep.sh`**: per class, a new character made by script, the Rogue
+  Encampment, the skill tree, character panel, inventory and quest log, a walk and a
+  right-click, at the PS2's 32 MB. Amazon, Sorceress, Necromancer, Paladin, Barbarian,
+  Druid: the save's class byte is the class asked for, town reached, 0 sanitizer reports.
+  Not the Assassin: no click point tried selects her on the create screen (her portrait
+  overlaps the Necromancer's). Not covered either: these classes in a fight.
+- **The crash it found** (Linux, 32 MB mode only): clicking the Barbarian faulted in
+  `IMAGE_GetFramesCount(null)` under `D2Win::Draw(D2WinAnimImage*)`. `charcreate_lazy.cpp`
+  defers each class's row 2-4 art and installs a draw function that loads it, through a
+  wrap on `D2Win::D2WinAnimImage`. On i686 that function's mangled name carries the
+  callbacks' calling convention (`PU7stdcallFiP12D2ControlMsgE`), on the EE it doesn't
+  (`PFiP12D2ControlMsgE`): the wrap entry matched nothing on Linux, quietly, so the art
+  was deferred and never loaded. Other classes survived by luck of ordering. Both names
+  are now listed and the override picks its link name per target.
+- **`tools/port/check-wraps.sh`**, run after every port link: each wrap in
+  `HS_PORT_WRAPS` must leave an `hs_orig_<symbol>` in the binary (an entry spelled for the
+  other target's mangling is excused when its twin is there). All 36 were present on the
+  PS2; this one was the only miss on Linux.
+- **PS2 check**: a new Barbarian by the same script (pointer and click in one frame)
+  reaches the Rogue Encampment, class byte 4, no TLB miss in `pcsx2.log`.
+- **`TOWN=1 tools/port/sanitize-sweep.sh`**: the stash by pad (two quick moves, 15 panel
+  focus moves), 0 reports. The two vendors weren't reached: `paddrive.py vendor` (new,
+  untested past the walk) walks in a straight line and Charsi is behind the camp's tents;
+  Akara is out of `where`'s range from the stash. Trading is still not swept.
+

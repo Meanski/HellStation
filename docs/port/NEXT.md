@@ -85,8 +85,9 @@ timing only ranks changes, so **the console decides** what to optimise next.
 
 Open, in order:
 1. **Before the console arrives** (hardware.md, "To do before it arrives"): `run-ps2link.sh` is
-   untested until then (a native `ps2client` is built and on PATH); widen the all-acts sweep (`ACTS=1 tools/port/sanitize-sweep.sh 3`) to the stash,
-   trading and other classes; **a long session's memory**: the Act 3 fight after fights in
+   untested until then (a native `ps2client` is built and on PATH); the sweep's last gaps: trading (the pad driver can't walk to the
+   vendors yet), the Assassin (`tools/port/class-sweep.sh` covers the other six in town),
+   and the other classes in a fight; **a long session's memory**: the Act 3 fight after fights in
    Acts 1 and 2 halts on a fragmented heap, and dense packs start a decode storm
    (PORTING_LOG, 2026-12-02, evening: what was tried, and the cap-raising idea that wasn't);
    **sync with Redivivus, after the first console boot** (its own piece of work, on a branch):
