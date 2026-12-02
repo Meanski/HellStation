@@ -316,6 +316,102 @@ bool heap_roomy(size_t n) {
     size_t freeBytes = 0, largest = 0;
     return &hs_heap_room && hs_heap_room(&freeBytes, &largest) && freeBytes >= (1024u << 10) && largest >= n + (256u << 10);
 }
+// The sprite arena's blocks in use, by address, each with the sprite cache entry it
+// belongs to when that is known (d2cmp.cpp says, at the allocation). With it, room
+// for a block is made where it costs least: the run of neighbouring blocks and gaps,
+// long enough, whose most recently drawn owner was drawn longest ago. Evicting "the
+// oldest few" instead freed scattered pieces, and one block could cost the whole
+// cache (Act 3, 2026-12-03: 176 MB read from disc in 250 frames).
+struct UsedBlock { uint32_t at, size; void* owner; };
+UsedBlock g_spriteUsed[1024];
+int g_spriteUsedCount;
+bool g_spriteUsedLost;  // the table overflowed once: its picture of the arena has holes
+unsigned g_windowEvictions, g_windowSprites;
+extern "C" {
+void* hs_sprite_alloc_owner(int line) __attribute__((weak));        // d2cmp.cpp
+void* hs_sprite_entry_of_data(const void* pData) __attribute__((weak));
+int hs_sprite_entry_age(void* entry, uint32_t* lastAccess) __attribute__((weak));
+int hs_sprite_evict(void* entry) __attribute__((weak));
+}
+void sprite_used_add(void* p, size_t bytes, void* owner) {
+    bytes = (bytes + 15) & ~(size_t)15;
+    if (g_spriteUsedCount >= 1024) { g_spriteUsedLost = true; return; }
+    uint32_t at = (uint32_t)((uint8_t*)p - g_sprite.base);
+    int i = g_spriteUsedCount;
+    while (i > 0 && g_spriteUsed[i - 1].at > at) i--;
+    memmove(&g_spriteUsed[i + 1], &g_spriteUsed[i], sizeof(UsedBlock) * (size_t)(g_spriteUsedCount - i));
+    g_spriteUsed[i] = {at, (uint32_t)bytes, owner};
+    g_spriteUsedCount++;
+}
+void sprite_used_remove(void* p) {
+    uint32_t at = (uint32_t)((uint8_t*)p - g_sprite.base);
+    for (int i = 0; i < g_spriteUsedCount; i++)
+        if (g_spriteUsed[i].at == at) {
+            memmove(&g_spriteUsed[i], &g_spriteUsed[i + 1], sizeof(UsedBlock) * (size_t)(g_spriteUsedCount - i - 1));
+            g_spriteUsedCount--;
+            return;
+        }
+}
+// Evicts the owners of the cheapest run of `bytes`. False: no such run (blocks whose
+// owner isn't known or is in use stand in every one), or nothing could be evicted.
+// `anyAge` false: only a run nothing in which was drawn in the last second.
+bool sprite_window_evict(size_t bytes, bool anyAge) {
+    if (g_spriteUsedLost || !hs_sprite_evict || !hs_sprite_entry_age) return false;
+    bytes = (bytes + 15) & ~(size_t)15;
+    struct Seg { uint32_t at, size; void* owner; uint32_t age; bool ok; };
+    static Seg seg[2100];
+    int n = 0, u = 0, f = 0;
+    while ((u < g_spriteUsedCount || f < g_sprite.spans) && n < 2100) {
+        bool takeFree = u >= g_spriteUsedCount || (f < g_sprite.spans && g_sprite.free[f].at < g_spriteUsed[u].at);
+        if (takeFree) {
+            seg[n++] = {g_sprite.free[f].at, g_sprite.free[f].size, nullptr, 0, true};
+            f++;
+        } else {
+            UsedBlock& b = g_spriteUsed[u++];
+            if (!b.owner && hs_sprite_entry_of_data) b.owner = hs_sprite_entry_of_data(g_sprite.base + b.at + sizeof(Hdr));
+            uint32_t age = 0;
+            bool ok = b.owner && hs_sprite_entry_age(b.owner, &age);
+            seg[n++] = {b.at, b.size, b.owner, age, ok};
+        }
+    }
+    int bestI = -1, bestJ = -1;
+    uint32_t bestCost = 0xFFFFFFFFu;
+    for (int i = 0; i < n; i++) {
+        size_t sum = 0;
+        uint32_t newest = 0;
+        for (int j = i; j < n; j++) {
+            if (!seg[j].ok || (j > i && seg[j].at != seg[j - 1].at + seg[j - 1].size)) break;
+            sum += seg[j].size;
+            if (seg[j].owner && seg[j].age > newest) newest = seg[j].age;
+            if (sum >= bytes) {
+                if (newest < bestCost) { bestCost = newest; bestI = i; bestJ = j; }
+                break;
+            }
+        }
+    }
+    if (bestI < 0) return false;
+    // A run whose newest sprite was drawn within the last second is on screen now:
+    // evicting it means loading it again this frame, and with two big ones (Tyrael's
+    // 789 and 825 KiB files) each then evicts the other, every frame: 438 MB read in
+    // 250 frames of 1.9 s. The caller tries the heap before coming back for such a run.
+    if (!anyAge && bestCost && (uint32_t)(hs_ticks_ms() - bestCost) < 1000) return false;
+    void* owners[96];
+    int count = 0;
+    for (int j = bestI; j <= bestJ; j++) {
+        if (!seg[j].owner) continue;
+        bool seen = false;
+        for (int k = 0; k < count; k++) seen = seen || owners[k] == seg[j].owner;
+        if (!seen && count < 96) owners[count++] = seg[j].owner;
+    }
+    int evicted = 0;
+    for (int k = 0; k < count; k++) evicted += hs_sprite_evict(owners[k]) ? 1 : 0;  // frees come back through raw_free
+    g_windowEvictions++;
+    g_windowSprites += (unsigned)evicted;
+    if (!(g_windowEvictions & (g_windowEvictions - 1)))
+        hs_log("sprite cache: room made in the arena %u times, %u sprites evicted for it (this time %d for %u KiB)", g_windowEvictions,
+               g_windowSprites, evicted, (unsigned)(bytes >> 10));
+    return count == 0 || evicted > 0;
+}
 Hdr* raw_alloc(size_t n) {
     if (Arena* a = g_next) {
         g_next = nullptr;
@@ -323,19 +419,32 @@ Hdr* raw_alloc(size_t n) {
         // A decoded sprite the arena has no room for. With the heap roomy it goes there
         // (the cache may hold more than the arena while there is memory to spare);
         // otherwise the cache's oldest sprites make room for it here (d2cmp.cpp).
-        if (!h && a == &g_sprite && &hs_sprite_make_room && !heap_roomy(n))
-            for (int round = 0; round < 200 && !h; round++) {  // three sprites a round; a big file can need most of the arena
-                // After 24 sprites the arena's room is there but in pieces (the oldest
-                // entries aren't neighbours): if the heap can hold the block at all, it
-                // goes there, rather than the whole cache going out for one block. That
-                // happened every frame in Act 3: 176 MB read in 250 frames of 670 ms.
-                if (round >= 8) {
-                    size_t freeBytes = 0, largest = 0;
-                    if (hs_heap_room(&freeBytes, &largest) && largest >= n + (64u << 10)) break;
-                }
+        if (!h && a == &g_sprite && &hs_sprite_make_room && !heap_roomy(n)) {
+            // Room made where it is cheapest; then, if that can't be done (owners not
+            // known), the cache's oldest entries, a few; then the heap.
+            for (int round = 0; round < 4 && !h; round++) {
+                if (!sprite_window_evict(sizeof(Hdr) + n, false)) break;
+                h = (Hdr*)arena_alloc(*a, sizeof(Hdr) + n);
+            }
+            // Nothing old enough to go: the heap, if it can hold the block; only when it
+            // can't, sprites that are on screen.
+            size_t freeBytes = 0, largest = 0;
+            bool heapCan = hs_heap_room(&freeBytes, &largest) && largest >= sizeof(Hdr) + n + (64u << 10);
+            for (int round = 0; round < 4 && !h && !heapCan; round++) {
+                if (!sprite_window_evict(sizeof(Hdr) + n, true)) break;
+                h = (Hdr*)arena_alloc(*a, sizeof(Hdr) + n);
+            }
+            // Last, as before there was a map: the oldest, until it fits or none are left
+            // (a file of 800 KiB right after an act change, among blocks whose owners
+            // aren't known, has no run to itself).
+            // Until it fits only for a file of 512 KiB and up; for an ordinary block that
+            // emptied the cache again (Act 1's field at 1.2 s a frame): eight rounds.
+            for (int round = 0; round < (n >= (512u << 10) ? 200 : 8) && !h && !heapCan; round++) {
                 if (!hs_sprite_make_room(g_requestLine)) break;
                 h = (Hdr*)arena_alloc(*a, sizeof(Hdr) + n);
             }
+        }
+        if (h && a == &g_sprite) sprite_used_add(h, sizeof(Hdr) + n, hs_sprite_alloc_owner ? hs_sprite_alloc_owner(g_requestLine) : nullptr);
         if (h) {
             memset(h + 1, 0, n);
             return h;
@@ -350,7 +459,7 @@ Hdr* raw_alloc(size_t n) {
 }
 void raw_free(Hdr* h) {
     if (in(g_sound, h)) arena_free(g_sound, h, sizeof(Hdr) + h->size);
-    else if (in(g_sprite, h)) arena_free(g_sprite, h, sizeof(Hdr) + h->size);
+    else if (in(g_sprite, h)) { sprite_used_remove(h); arena_free(g_sprite, h, sizeof(Hdr) + h->size); }
     else if (in_region(h->size)) hs_vm_release(h, sizeof(Hdr) + h->size);
     else free(h);
 }

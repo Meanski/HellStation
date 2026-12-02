@@ -119,6 +119,10 @@ extern "C" unsigned hs_tile_libraries_trim(int);
 // change has emptied the cache.
 extern uint8_t hs_D2CMP_GfxMemory[0x50];  // pMaxMemory at +4, nUsedMemory at +8
 extern "C" unsigned hs_dcc_decodes(void);
+extern "C" int hs_gs_enabled(void) __attribute__((weak));  // backend/ps2/video.cpp
+#ifndef HS_GS_TILE_MEMORY_TO_SPRITES_KIB  // sprite_cache_cap.cpp has the why
+#  define HS_GS_TILE_MEMORY_TO_SPRITES_KIB 0
+#endif
 namespace {
 uint32_t g_capBase;
 constexpr uint32_t kStep = 256u << 10, kMostExtra = 1280u << 10;
@@ -127,6 +131,10 @@ constexpr unsigned kStormDecodes = 24;
 void sprite_cap_grow(size_t freeBytes, size_t largest, unsigned frame) {
     static unsigned s_lastFrame, s_lastDecodes;
     if (frame - s_lastFrame < 48) return;
+    // Not with the GS drawing the ground: the cache and its arena already have the tile
+    // cache's 1,280 KiB then, and growing past the arena puts sprites in the heap, which
+    // by then has no piece left for a 235 KiB file buffer (a halt in Act 1's field).
+    if (HS_GS_TILE_MEMORY_TO_SPRITES_KIB && hs_gs_enabled && hs_gs_enabled()) return;
     unsigned decodes = hs_dcc_decodes(), burst = decodes - s_lastDecodes;
     s_lastFrame = frame;
     s_lastDecodes = decodes;
@@ -236,6 +244,53 @@ extern "C" int hs_sprite_make_room(int line) {
                g_madeRoomCalls);
     return (int)n;
 }
+// For the sprite arena's bookkeeping (fog_exact_alloc.cpp, sprite_window_evict).
+// Which entry a block being allocated belongs to: the decode's, or for a sprite file
+// read whole the ordinary queue's newest; null when it isn't known here (an entry's
+// own block, found later by hs_sprite_entry_of_data).
+extern "C" void* hs_sprite_alloc_owner(int line) {
+    if (!hs_sprite_main_thread || hs_sprite_main_thread != (int)hs_thread_id()) return nullptr;
+    void* e = hs_sprite_decoding_entry;
+    if (e || !(line == 0x379 || line == 0x369 || line == 0x3da || line == 0x517)) return e;
+    // A file read whole or a frame table (0x517, SPRITECACHE_LoadAndCacheDC6): the game
+    // has just made or touched the entry, so it is the newest of its queue; of the two
+    // queues' newest, the one touched last.
+    void *a = gfx_ptr(0x18), *b = gfx_ptr(0x20);
+    if (!a || !b) return a ? a : b;
+    uint32_t ta, tb;
+    memcpy(&ta, (char*)a + 0x10, 4);
+    memcpy(&tb, (char*)b + 0x10, 4);
+    return tb > ta ? b : a;
+}
+extern "C" void* hs_sprite_entry_of_data(const void* pData) {
+    static const size_t kHeads[2] = {0x14, 0x1c};
+    for (size_t head : kHeads) {
+        void* e = gfx_ptr(head);
+        for (int n = 0; e && n < 5200; n++) {
+            void* d;
+            memcpy(&d, e, sizeof d);
+            if (d == pData) return e;
+            memcpy(&e, (char*)e + 0x14, sizeof e);  // pNext
+        }
+    }
+    return nullptr;
+}
+// When the entry was last drawn; 0 when it can't go (in use, being filled, or no longer an entry with data).
+extern "C" int hs_sprite_entry_age(void* entry, uint32_t* lastAccess) {
+    void* d;
+    uint32_t flags;
+    memcpy(&d, entry, sizeof d);
+    memcpy(&flags, (char*)entry + 0x0c, 4);
+    if (!d || (flags & 2) || entry == hs_sprite_decoding_entry) return 0;
+    memcpy(lastAccess, (char*)entry + 0x10, 4);
+    return 1;
+}
+extern "C" int hs_sprite_evict(void* entry) {
+    uint32_t age;
+    if (!hs_sprite_main_thread || hs_sprite_main_thread != (int)hs_thread_id() || !hs_sprite_entry_age(entry, &age)) return 0;
+    return hs_d2cmp_EvictEntry((D2GfxMemoryStrc*)hs_D2CMP_GfxMemory, (D2SpriteCacheEntryStrc*)entry, 1) != nullptr;
+}
+
 // Between frames, with the heap tight and the cap raised: the oldest sprites go until
 // the cache is back under what the game set, and the cap follows it down.
 namespace {

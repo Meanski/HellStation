@@ -2454,3 +2454,43 @@ has (an aura draws a black halo).** `docs/devlog/2026-12-03-gs-ground-tiles-town
   cache no longer needs is still there to use, but it needs a sprite cache that doesn't
   fragment (fixed-size slots, or compaction), not just a bigger one.
 
+## 2026-12-03 (later): room in the sprite arena made where it is cheapest; Act 4's town is a capacity problem
+
+**In short: the sprite arena now knows which cache entry owns each of its blocks, and makes
+room for a new block by evicting the cheapest run of neighbours (the run whose most
+recently drawn sprite was drawn longest ago), never sprites drawn in the last second while
+the heap can take the block instead. Fights through Acts 1-3 lost their slow stretches;
+Act 4's town did not, because Tyrael's files leave the rest of the town 780 KiB. Six runs,
+none clean end to end; what is committed is the best of them.**
+
+- **Why**: "evict the oldest few until it fits" frees scattered pieces. With the arena in
+  pieces one block could cost the whole cache, every frame (Act 3: 176 MB read from disc
+  in 250 frames of 670 ms).
+- **How** (`fog_exact_alloc.cpp`, `sprite_window_evict`; owners from `d2cmp.cpp`): a table
+  of the arena's used blocks by address, each with its owner: the decode's entry for a
+  decode's output, the newest entry of the queue touched last for a file read whole or a
+  frame table (lines 0x379, 0x369, 0x3da, 0x517), found by its data pointer for an
+  entry's own block. Free spans and blocks merge into one list; the cheapest contiguous
+  run of the size wanted, with no block of unknown or busy owner in it, is evicted through
+  the game's `SPRITECACHE_EvictEntry` with that entry as the candidate.
+- **The runs** (`drive.py acts 4`, `gs-renderer`, retail heap; frames are 250-frame means):
+  1. window eviction, any age: all five acts, no halt, but Act 4's town at 1.9 s a frame:
+     Tyrael's two files (789 and 825 KiB) evicted each other every frame, 438 MB read in
+     250 frames;
+  2. not sprites drawn in the last second while the heap can hold the block: Acts 1-3 with
+     no window over 70 ms (the first run of any build to do that), then a halt loading
+     Tyrael (no run without a block of unknown owner, and "the oldest until it fits" was gone);
+  3. "the oldest until it fits" back as the last step: all five acts, no halt, but Act 1's
+     field at 1.2 s a frame (it fired for ordinary blocks and emptied the cache);
+  4. that step only for files of 512 KiB and up: Acts 1-3 fine (two windows at 70-75 ms),
+     Act 4's town at 390 ms then a 30 s freeze, and the driver gave up in Act 4's field.
+     **This is what is committed.**
+  5. and 6. with the tile cache's 1,280 KiB moved to the arena (with and without the
+     cap's growth): a halt in Act 1's field (a 235 KiB file buffer, largest piece 158),
+     then Act 3 at 700 ms and a halt in Act 4's field (138 KiB, largest 105). The move
+     stays at 0: the heap can't spare it over a long session, whatever the eviction.
+- **Act 4's town**: Tyrael's three files are 1,778 KiB of a 2,560 KiB arena, and after
+  three acts the heap has 1.3-2.8 MB free in pieces of 100-650 KiB, so the town's other
+  sprites have nowhere to be. It is one character; the cure is his files (drawn from the
+  GS as textures, or kept in a block set aside at the act change), not the cache's policy.
+
