@@ -2399,4 +2399,16 @@ has (an aura draws a black halo).** `docs/devlog/2026-12-03-gs-ground-tiles-town
 - **Next**: transparent and additive sprites and shadows on the GS (they then draw under
   the software sprites until those move too), the light grid as vertex colours, tiles'
   RAM copies freed, then walls.
+- **Later the same night: blended sprites on the GS too, and the fight benchmark.** Sprites
+  in the transparent and additive modes (0-3) go to the GS on the map, so they blend with
+  the ground again: the aura's black halo is gone
+  (`docs/devlog/2026-12-03-gs-ground-tiles-fight.png`). They draw under every software
+  sprite for now. The seeded Black Marsh fight with the switch on: 121.5 s against 128.5 s
+  the same evening without it, frames 42.3 ms on average against 45.1 (the game paces at
+  40), the main thread asleep 2,856 ms in 250 frames against 2,121. No halt, no TLB miss.
+  The field is short of GS memory: 88-121 textures in 1.7 of 1.8 MB and 4-5 uploads a
+  frame (floor tiles at 32 KiB each, half of it the empty corners of a 256x128 buffer
+  round a 160x80 diamond; the aura's frames). Packing two diamonds into one buffer, or
+  the software frame's texture (1 MB, 1024x1024 only for the 800x600 menus) cut to 512
+  rows while a game is running, would each about double what fits.
 
