@@ -51,6 +51,14 @@ constexpr uint32_t kSmallRamTileLru = HS_TILE_LRU_KIB << 10;
 #  define HS_SOUND_CACHE_KIB 256
 #endif
 constexpr uint32_t kSmallRamSoundCache = HS_SOUND_CACHE_KIB << 10;
+// With the ground drawn by the GS (backend/ps2/video.cpp, the gs-renderer switch) the
+// tile cache holds only wall tiles and floors on their way to GS memory: 1,280 KiB of
+// its 2,048 go to the sprite cache (and its arena, fog_exact_alloc.cpp).
+extern "C" int hs_gs_enabled(void) __attribute__((weak));
+constexpr uint32_t kGsMoved = 1280u << 10;
+bool gs_ground() { return hs_gs_enabled && hs_gs_enabled(); }
+uint32_t sprite_cap() { return kSmallRamSpriteCache + (gs_ground() ? kGsMoved : 0); }
+uint32_t tile_cap() { return kSmallRamTileLru - (gs_ground() ? kGsMoved : 0); }
 bool small_ram() {
     hs_mem_info mi = {};
     hs_mem_query(&mi);
@@ -64,10 +72,10 @@ void __stdcall GFX_InitCelDataCache(D2PoolManagerStrc* pMemory, uint32_t dwCache
 #if defined(HS_GAME_CACHES_UNCAPPED)
     if (false) {
 #else
-    if (small_ram() && dwCacheBytes > kSmallRamSpriteCache) {
+    if (small_ram() && dwCacheBytes > sprite_cap()) {
 #endif
-        hs_log("sprite cache: %u KiB asked, capped at %u KiB", (unsigned)(dwCacheBytes >> 10), (unsigned)(kSmallRamSpriteCache >> 10));
-        dwCacheBytes = kSmallRamSpriteCache;
+        hs_log("sprite cache: %u KiB asked, capped at %u KiB", (unsigned)(dwCacheBytes >> 10), (unsigned)(sprite_cap() >> 10));
+        dwCacheBytes = sprite_cap();
     }
     hs_orig_GFX_InitCelDataCache(pMemory, dwCacheBytes, dwUnitCacheBytes, dwAvailMemOverride);
 }
@@ -82,10 +90,10 @@ void __stdcall GFX_InitLRUCache(D2PoolManagerStrc* pMemory, uint32_t dwBytes) {
 #if defined(HS_GAME_CACHES_UNCAPPED)  // debugging only: the game's own sizes (needs Extended RAM)
     if (false) {
 #else
-    if (small_ram() && dwBytes > kSmallRamTileLru) {
+    if (small_ram() && dwBytes > tile_cap()) {
 #endif
-        hs_log("tile LRU: %u KiB asked, capped at %u KiB", (unsigned)(dwBytes >> 10), (unsigned)(kSmallRamTileLru >> 10));
-        dwBytes = kSmallRamTileLru;
+        hs_log("tile LRU: %u KiB asked, capped at %u KiB", (unsigned)(dwBytes >> 10), (unsigned)(tile_cap() >> 10));
+        dwBytes = tile_cap();
     }
     hs_orig_GFX_InitLRUCache(pMemory, dwBytes);
 }

@@ -2428,4 +2428,12 @@ has (an aura draws a black halo).** `docs/devlog/2026-12-03-gs-ground-tiles-town
   - *Two mistakes on the way*, both visible as tiles full of other pictures: lending the
     half of the texture the frame itself was using, and the software path's whole-height
     upload writing the last menu's rows over tiles.
+- **2026-12-03: the tile cache's memory to the sprite cache.** With the ground on the GS
+  the tile cache in main RAM holds wall tiles and floors on their way to GS memory, so
+  with `gs-renderer` its cap is 768 KiB (2,048) and the sprite cache and its arena get
+  the 1,280 KiB: 3,840 KiB (2,560), growing to 4,352 in the fight as before. The seeded
+  Black Marsh fight: **114.7 s** (121.5 with the GS ground alone, 128.5 software the same
+  evening, about 140 the morning before), frames 40.9 ms on average against the game's
+  40 ms pace, 512-767 decodes for the 1,280 of two days ago, no texture uploads in the
+  last window, no halt, no TLB miss. One run each: the fight varies by 7% run to run.
 

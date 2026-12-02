@@ -56,7 +56,8 @@ HS_FOG_CC void* hs_orig_AllocAndLoad(D2PoolManagerStrc*, char*, uint32_t*, char*
     HS_FOG_ORIG(_ZN6D2Hell25D2FILE_AllocAndLoadD2FileEP17D2PoolManagerStrcPcPjS2_i);
 }
 
-extern "C" int hs_sprite_make_room(int line) __attribute__((weak));  // d2cmp.cpp
+extern "C" int hs_sprite_make_room(int line) __attribute__((weak));
+extern "C" int hs_gs_enabled(void) __attribute__((weak));  // backend/ps2/video.cpp  // d2cmp.cpp
 extern "C" int hs_heap_room(size_t* freeBytes, size_t* largest) __attribute__((weak));  // backend/ps2/memory.cpp
 // The file asking, while take() is in raw_alloc: for the heap's last resort (d2cmp.cpp).
 extern "C" { extern const char* volatile hs_fog_request_file; }
@@ -237,6 +238,9 @@ bool in_arena(const void* p) { return in(g_sound, p) || in(g_sprite, p); }
 void* arena_alloc(Arena& a, size_t bytes) {
     if (!a.bytes) return nullptr;
     if (!a.base) {
+        // The sprite arena takes the 1,280 KiB the tile cache gives up when the GS draws
+        // the ground (sprite_cache_cap.cpp).
+        if (&a == &g_sprite && hs_gs_enabled && hs_gs_enabled()) a.bytes += 1280u << 10;
         a.base = (uint8_t*)hs_vm_reserve(a.bytes, 64);
         if (!a.base) { a.bytes = 0; return nullptr; }
         a.free[0] = {0, (uint32_t)a.bytes};
