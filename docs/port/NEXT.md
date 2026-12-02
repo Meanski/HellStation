@@ -16,9 +16,10 @@ the worked example. Stage 1 is in (`overrides/renderer_ps2.cpp`: the port's own 
 counting and forwarding; a frame is about 250 quads and at most 8 palettes). Stage 2 has
 begun: with a file `gs-menus` beside the ELF the main menu is drawn by the GS. The owner
 looked and found it worse than the software menu (no controller icons, text harder to
-read), so menus stay on the software renderer and the work goes to the map. Next: stage 3,
-ground tiles as GS quads under the software frame (PORTING_LOG, 2026-12-02, "the owner's
-look", has the plan); then ground tiles, then sprites (PORTING_LOG, 2026-12-02,
+read), so menus stay on the software renderer and the work goes to the map. Stage 3 works
+behind `gs-renderer`: the ground is GS quads under the software frame, about 6 ms of a 40 ms
+town frame given back (PORTING_LOG, 2026-12-03). Next: blended sprites and shadows on the
+GS (they blend against nothing now: black halos), the light grid, tiles' RAM copies freed; then ground tiles, then sprites (PORTING_LOG, 2026-12-02,
 "a hardware renderer", has the stages). Before stage 3, budget GS memory on paper (frame
 buffers, power-of-two textures, palettes). Side jobs: a faster DCC decoder (13.6 ms a
 decode now; profile first), cold data out of RAM (string tables 1.2 MB, raw tables 2.1 MB).

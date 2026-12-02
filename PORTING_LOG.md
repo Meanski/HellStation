@@ -2369,3 +2369,34 @@ blending. The renderer's work goes where it pays: the map.**
   breaks until it moves too: anything the software renderer blends against the ground
   (shadows, transparent sprites, lights) blends against nothing.
 
+## 2026-12-03: a hardware renderer, stage 3: the ground drawn by the GS
+
+**In short: with `gs-renderer` beside the ELF, floor tiles are GS textures and quads, and
+the software frame (sprites, walls, panels, the controller overlay) is shown on top with
+its untouched pixels transparent. Standing in Act 1's town the main thread idles 10.5 ms a
+frame instead of 4.3: about 6 ms of a 40 ms frame given back, by PCSX2's count. The picture
+is right except where the software renderer blends against the ground, which it no longer
+has (an aura draws a black halo).** `docs/devlog/2026-12-03-gs-ground-tiles-town.png`
+
+- **How** (`overrides/renderer_ps2.cpp`, `backend/ps2/video.cpp`): `DrawGroundTile`
+  rasterises the tile with the Glide renderer's `GLBLOCKS_RenderTileSubBlocks` into a
+  256x128 texture (32 KiB) and draws one quad at x - 80, y, tinted by the mean of the
+  tile's four corner lights. `BeginScene` always clears the software frame; at present
+  that frame is uploaded as before and drawn over the GS's with index 0's alpha at 0.
+- **GS memory**: with the switch the frame buffers are 16-bit, dithered: 1,789 KiB for
+  textures instead of 509. At 509 a screen's 65 tile draws (40 different tiles) cost 37
+  uploads a frame; at 1,789 none while standing (40 textures, 1,280 KiB).
+- **Measured** (PS2, town, 250-frame windows, main thread's sleep time): software 1,064
+  and 1,081 ms; GS ground 2,573 and 2,695 ms. Frames 43.3-45.2 ms before, 40.8 after,
+  which is the game's own 25 FPS pace. The tile cache in main RAM is still filled (the
+  tile's data is fetched through it to rasterise); freeing a tile's RAM copy once it is
+  on the GS is the memory half, not done.
+- **Wrong, and why**: blends against nothing. The software renderer's transparent and
+  additive sprites and its shadows read the frame under them, which is now empty there:
+  the Sorceress's aura has a black halo. Per-tile lighting is one flat level, not the
+  6x6 grid. Walking (new tiles a frame) and other acts aren't measured. Roofs, walls and
+  shadow tiles are still software.
+- **Next**: transparent and additive sprites and shadows on the GS (they then draw under
+  the software sprites until those move too), the light grid as vertex colours, tiles'
+  RAM copies freed, then walls.
+

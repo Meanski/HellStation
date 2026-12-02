@@ -23,7 +23,7 @@
 #include <gsKit.h>
 #include <malloc.h>
 
-extern "C" { int hs_gs_renderer; extern int hs_gs_menus; }  // set at boot (main.cpp: a file "gs-renderer" beside the ELF)
+extern "C" { int hs_gs_renderer; int hs_gs_menus; }  // set at boot (main.cpp: a file "gs-renderer" beside the ELF)
 
 namespace {
 constexpr int kTexW = 1024;
@@ -54,6 +54,7 @@ int on_vblank(int) {
 // CSM1 CLUT: entries 8-15 and 16-23 of each 32-entry block are swapped.
 uint32_t g_palette[256];  // the game's palette as last presented (0x00RRGGBB)
 bool g_drawnOnce, g_hwOpen;
+int g_hwQuadsBlend = -1;
 uint32_t g_hwFrame = 1;
 unsigned clut_slot(unsigned i) { return (i & ~0x18u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1); }
 }  // namespace
@@ -68,6 +69,9 @@ int hs_video_open(int width, int height, const char*) {
     if (!g_gs) {
         g_gs = gsKit_init_global();
         g_gs->PSM = GS_PSM_CT24;
+        // With the GS renderer the frame buffers are 16-bit, dithered: 1.25 MB of GS memory
+        // more for textures (a floor tile is 32 KiB and a screen shows 65 of them).
+        if (hs_gs_renderer) { g_gs->PSM = GS_PSM_CT16; g_gs->Dithering = GS_SETTING_ON; }
         g_gs->PSMZ = GS_PSMZ_16S;
         g_gs->ZBuffering = GS_SETTING_OFF;
         g_gs->DoubleBuffering = GS_SETTING_ON;
@@ -107,7 +111,26 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
     if (!g_gs || width != g_frameW || height != g_frameH) hs_video_open(width, height, nullptr);
     for (unsigned i = 0; i < 256; i++) g_palette[i] = palette[i];
     if (!g_hwOpen && (width > kTexW || height > kTexH)) return;
-    if (g_hwOpen) {  // this frame was drawn on the GS (hs_gs_quad): show that, not the software frame
+    if (g_hwOpen) {  // this frame was drawn on the GS (hs_gs_quad)
+        // The software frame on top, its untouched pixels (index 0) transparent: what the
+        // GS doesn't draw yet. Not in the GS-drawn menus (everything there is on the GS).
+        if (!hs_gs_menus && width <= kTexW && height <= kTexH) {
+            uint8_t* dst = (uint8_t*)g_tex.Mem;
+            for (int y = 0; y < height; y++) std::memcpy(dst + y * kTexW, pixels + (ptrdiff_t)y * pitch, (size_t)width);
+            u32* clut = (u32*)g_tex.Clut;
+            for (unsigned i = 0; i < 256; i++) {
+                uint32_t c = palette[i];
+                clut[clut_slot(i)] = ((c >> 16) & 0xFF) | (c & 0xFF00) | ((c & 0xFF) << 16) | (i ? 0x80u << 24 : 0);
+            }
+            gsKit_texture_upload(g_gs, &g_tex);
+            g_gs->PrimAlphaEnable = GS_SETTING_ON;
+            gsKit_set_primalpha(g_gs, GS_SETREG_ALPHA(0, 1, 0, 1, 0), 0);
+            g_tex.Filter = GS_FILTER_NEAREST;  // linear would blend the transparent colour into edges
+            gsKit_prim_sprite_texture(g_gs, &g_tex, 0, 0, 0, 0, g_gs->Width, g_gs->Height, width, height, 1,
+                                      GS_SETREG_RGBAQ(0x80, 0x80, 0x80, 0x80, 0));
+            g_tex.Filter = GS_FILTER_LINEAR;
+            g_hwQuadsBlend = -1;  // the next quad sets its blend again
+        }
         gsKit_queue_exec(g_gs);
         g_flipPending = true;
         g_hwOpen = false;
@@ -292,7 +315,6 @@ void hw_begin_frame() {
 
 extern "C" {
 int hs_gs_enabled(void) { return hs_gs_renderer; }
-int hs_gs_menus;  // the menus too (a file "gs-menus"): they lose the controller overlay, which draws into the software frame
 int hs_gs_menus_enabled(void) { return hs_gs_menus; }
 
 // A texture for (key, key2), or -1: the caller then gives its pixels to hs_gs_texture_put.
@@ -348,9 +370,8 @@ void hs_gs_quad(int handle, int x, int y, int w, int h, int tw, int th, int blen
     t.Vram = vram;
     t.VramClut = blend == 2 ? g_hwLumaVram : g_hwClutVram;
     t.Filter = GS_FILTER_NEAREST;
-    static int s_blend = -1;
-    if (blend != s_blend || g_hwQuads == 0) {
-        s_blend = blend;
+    if (blend != g_hwQuadsBlend) {
+        g_hwQuadsBlend = blend;
         g_gs->PrimAlphaEnable = GS_SETTING_ON;
         // 0: (Cs - Cd) * As + Cd. 1: Cs * As + Cd. 2, darken: Cd * As, the screen times the sprite's brightness.
         gsKit_set_primalpha(g_gs, blend == 1 ? GS_SETREG_ALPHA(0, 2, 0, 1, 0) : blend == 2 ? GS_SETREG_ALPHA(1, 2, 0, 2, 0)

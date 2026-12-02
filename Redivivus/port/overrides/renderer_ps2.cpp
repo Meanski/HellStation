@@ -20,6 +20,8 @@
 #include "Source/D2gfx/D2GFX.h"
 #include "Source/D2CMP/D2CMP.h"
 #include "Source/D2Client/D2GfxDataStrc.h"
+#include "Source/D2Glide/glBlocks.h"
+#include "Source/D2Common/D2TileLibraryEntryStrc.h"
 #include "Redivivus/port/platform.h"
 
 namespace D2Gdi::Renderer::Windowed { extern D2RendererFunctionsStrc WindowedFunctionTable; }
@@ -122,6 +124,41 @@ void __fastcall SetPaletteTable(BYTE** ppTables) {
     g_soft.nfpSetPaletteTable(ppTables);
 }
 
+// ---- Stage 3: ground tiles on the GS, under the software frame --------------------
+// With the boot switch (gs-renderer): a floor tile is a 256x128 texture (rasterised as
+// the Glide renderer does) and one quad, lit by the mean of its four corner lights;
+// the software frame, cleared at each BeginScene and without its ground, is shown on
+// top with its untouched pixels transparent (video.cpp), so sprites, walls, the
+// panels and the controller overlay stay as they are.
+bool g_hwMap;
+alignas(64) uint8_t g_tileRaster[0x8000];
+bool hw_ground(D2TileLibraryEntryStrc* pTile, D2GfxLightExStrc* pLight, int x, int y, int panels) {
+    if (!D2CMP::SRC::SpriteCache::SPRITECACHE_AllocEntry(pTile, 1, 0)) return true;  // as the software draw: nothing
+    uint32_t key2 = 0x71e00000u | (uint32_t)pTile->nSubTiles;
+    int tex = hs_gs_texture_find(pTile, key2);
+    if (tex < 0) {
+        D2Glide::glBlocks::GLBLOCKS_RenderTileSubBlocks(pTile, g_tileRaster);
+        tex = hs_gs_texture_put(pTile, key2, g_tileRaster, 256, 128);
+        if (tex < 0) return false;
+    }
+    // The tile's corners in the light grid, as the Direct3D renderer's low quality takes them.
+    unsigned light = 255;
+    if (pLight) {  // D2GfxLightExStrc: 12 bytes packed, the intensity first
+        const uint8_t* l = (const uint8_t*)pLight;
+        light = ((unsigned)l[0] + l[5 * 12] + l[0x23 * 12] + l[0x1e * 12]) / 4;
+    }
+    uint32_t c = light >> 1;  // 0x80 is the texture as it is
+    x -= 0x50;
+    if (panels == 1) x -= 640 / 4;
+    if (panels == 2) x += 640 / 4;
+    hs_gs_quad(tex, x, y, 256, 128, 256, 128, 0, c | c << 8 | c << 16, 0x80);
+    return true;
+}
+BOOL __fastcall BeginScene(BOOL bClear, BYTE r, BYTE g, BYTE b) {
+    g_hwMap = hs_gs_enabled && hs_gs_enabled() && hs_gs_quad;
+    return g_soft.nfpBeginScene(g_hwMap ? 1 : bClear, r, g, b);
+}
+
 BOOL __fastcall EndScene1() {
     // Next frame's images go to the GS when this one drew no map.
     g_hwFrame = hs_gs_menus_enabled && hs_gs_menus_enabled() && !g_mapDraws;
@@ -132,6 +169,7 @@ BOOL __fastcall EndScene1() {
 void __fastcall DrawGroundTile(D2TileLibraryEntryStrc* a, D2GfxLightExStrc* b, int c, int d, int e, int f, BYTE g, int h, void* i) {
     g_n.calls[kGround]++;
     g_mapDraws++;
+    if (g_hwMap && hw_ground(a, b, c, d, h)) return;
     g_soft.nfpDrawGroundTile(a, b, c, d, e, f, g, h, i);
 }
 void __fastcall DrawPerspectiveImage(D2GfxDataStrc* a, int b, int c, DWORD d, int e, int f, BYTE* g) {
@@ -204,6 +242,7 @@ struct Install {
         g_soft = D2Gdi::Renderer::Windowed::WindowedFunctionTable;
         hs_renderer_table = g_soft;
         hs_renderer_table.fpEndScene1 = EndScene1;
+        hs_renderer_table.nfpBeginScene = BeginScene;
         hs_renderer_table.nfpSetPaletteTable = SetPaletteTable;
         hs_renderer_table.nfpDrawGroundTile = DrawGroundTile;
         hs_renderer_table.nfpDrawPerspectiveImage = DrawPerspectiveImage;
