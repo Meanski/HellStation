@@ -89,9 +89,18 @@ Open, in order:
    trading and other classes; **a long session's memory**: the Act 3 fight after fights in
    Acts 1 and 2 halts on a fragmented heap, and dense packs start a decode storm
    (PORTING_LOG, 2026-12-02, evening: what was tried, and the cap-raising idea that wasn't);
-   **sync with Redivivus** (`tools/sync-redivivus.sh` on a branch): the snapshot is from
-   2026-11-15 and upstream was 1,967 commits ahead on 2026-12-02; overrides hook generated
-   code by symbol, file and line, so rebuild, sweep and rerun the PS2 routes after it;
+   **sync with Redivivus, after the first console boot** (its own piece of work, on a branch):
+   the snapshot is from 2026-11-15 and upstream was 1,967 commits ahead on 2026-12-02, with
+   a new layout: Storm moved from `3rdparty/Storm` to `Source/Storm` (overrides and
+   `cmake/port.cmake` name the old paths), x64, Mac and server targets, a Lua layer under
+   `Redivivus/`, and changes to `CMakeLists.txt` and `d2_link_support.s` (regenerate
+   `link_data.cpp`). `tools/sync-redivivus.sh` can't apply it (directories renamed by letter
+   case only, on a case-insensitive disk); `git merge-tree --write-tree
+   --merge-base=<UPSTREAM revision> HEAD upstream/main` can, and since HellStation has no
+   edits under `Source/` or `3rdparty/`, those trees can be taken from upstream whole. The
+   conflicts in paths we carry were `CMakeLists.txt` and `.gitignore`. Overrides hook
+   generated code by mangled symbol and file, so expect link errors to fix one by one, then
+   the sweep and the PS2 routes again;
    optionally a `mass:` (USB) data path.
 2. **On the console**: the first-boot checklist in hardware.md (CPU check, address errors,
    sound, speed, memory), then the controller by hand.
