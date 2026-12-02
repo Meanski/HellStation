@@ -181,6 +181,10 @@ BOOL __fastcall DrawImage(D2GfxDataStrc* pData, int x, int y, DWORD gamma, int m
     g_n.mode[mode & 15]++;
     note_table(pPalette);
     if (g_hwFrame && hw_image(pData, x, y, mode, pPalette, 0x808080)) return 1;
+    // On the map: the sprites that blend with what is under them (modes 0-3) go to the
+    // GS, where the ground is. They are then under every software sprite, until those
+    // move too; in the software frame they blended against nothing (a black halo).
+    if (g_hwMap && g_mapDraws && mode >= 0 && mode <= 3 && hw_image(pData, x, y, mode, pPalette, 0x808080)) return 1;
     return g_soft.nfpDrawImage(pData, x, y, gamma, mode, pPalette);
 }
 void __fastcall DrawShiftedImage(D2GfxDataStrc* pData, int x, int y, DWORD gamma, DRAWMODE mode, GLOBALPALLETE table) {
@@ -188,6 +192,7 @@ void __fastcall DrawShiftedImage(D2GfxDataStrc* pData, int x, int y, DWORD gamma
     g_n.mode[(int)mode & 15]++;
     note_table((const void*)(uintptr_t)(0x10000u + (unsigned)table));  // a table number, kept apart from pointers
     if (g_hwFrame && hw_image(pData, x, y, (int)mode, nullptr, tint_of((int)table))) return;
+    if (g_hwMap && g_mapDraws && (int)mode >= 0 && (int)mode <= 3 && !table && hw_image(pData, x, y, (int)mode, nullptr, 0x808080)) return;
     g_soft.nfpDrawShiftedImage(pData, x, y, gamma, mode, table);
 }
 void __fastcall DrawVerticalCropImage(D2GfxDataStrc* a, int b, int c, int d, int e, int f) {
