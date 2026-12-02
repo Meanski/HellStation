@@ -72,6 +72,7 @@ void end_frame() {
 // in-game kinds aren't on the GS yet, and a frame is one or the other.
 extern "C" {
 int hs_gs_enabled(void) __attribute__((weak));
+int hs_gs_menus_enabled(void) __attribute__((weak));
 int hs_gs_texture_find(const void* key, uint32_t key2) __attribute__((weak));
 int hs_gs_texture_put(const void* key, uint32_t key2, const uint8_t* pixels, int tw, int th) __attribute__((weak));
 void hs_gs_quad(int handle, int x, int y, int w, int h, int tw, int th, int blend, uint32_t rgb, int alpha) __attribute__((weak));
@@ -123,7 +124,7 @@ void __fastcall SetPaletteTable(BYTE** ppTables) {
 
 BOOL __fastcall EndScene1() {
     // Next frame's images go to the GS when this one drew no map.
-    g_hwFrame = hs_gs_enabled && hs_gs_enabled() && !g_mapDraws;
+    g_hwFrame = hs_gs_menus_enabled && hs_gs_menus_enabled() && !g_mapDraws;
     g_mapDraws = 0;
     end_frame();
     return g_soft.fpEndScene1();

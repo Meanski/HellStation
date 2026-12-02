@@ -23,7 +23,7 @@
 #include <gsKit.h>
 #include <malloc.h>
 
-extern "C" { int hs_gs_renderer; }  // set at boot (main.cpp: a file "gs-renderer" beside the ELF)
+extern "C" { int hs_gs_renderer; extern int hs_gs_menus; }  // set at boot (main.cpp: a file "gs-renderer" beside the ELF)
 
 namespace {
 constexpr int kTexW = 1024;
@@ -76,7 +76,7 @@ int hs_video_open(int width, int height, const char*) {
         gsKit_init_screen(g_gs);
         gsKit_mode_switch(g_gs, GS_ONESHOT);
 
-        if (hs_gs_renderer) kTexH = 512;  // 512 KiB of GS memory more for textures
+        if (hs_gs_menus) kTexH = 512;  // 512 KiB of GS memory more for textures
         std::memset(&g_tex, 0, sizeof g_tex);
         g_tex.Width = kTexW;
         g_tex.Height = kTexH;
@@ -292,6 +292,8 @@ void hw_begin_frame() {
 
 extern "C" {
 int hs_gs_enabled(void) { return hs_gs_renderer; }
+int hs_gs_menus;  // the menus too (a file "gs-menus"): they lose the controller overlay, which draws into the software frame
+int hs_gs_menus_enabled(void) { return hs_gs_menus; }
 
 // A texture for (key, key2), or -1: the caller then gives its pixels to hs_gs_texture_put.
 int hs_gs_texture_find(const void* key, uint32_t key2) {

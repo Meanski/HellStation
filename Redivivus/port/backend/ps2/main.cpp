@@ -265,7 +265,7 @@ static void check_delete() {
 }
 
 extern "C" int hs_keep_background_sprite_loads;
-extern "C" int hs_gs_renderer;  // video.cpp
+extern "C" int hs_gs_renderer, hs_gs_menus;  // video.cpp
 int main(int argc, char** argv) {
     SifInitRpc(0);
     s_fileioPatch = sbv_patch_fileio();
@@ -340,6 +340,8 @@ int main(int argc, char** argv) {
     {  // the hardware renderer, while it is being built (overrides/renderer_ps2.cpp)
         int fd = open("host:gs-renderer", O_RDONLY);
         if (fd >= 0) { close(fd); hs_gs_renderer = 1; hs_log("test: drawing on the GS where the renderer can (gs-renderer)"); }
+        fd = open("host:gs-menus", O_RDONLY);
+        if (fd >= 0) { close(fd); hs_gs_renderer = hs_gs_menus = 1; hs_log("test: the menus drawn on the GS too (gs-menus)"); }
     }
     return hs_game_main(argc, argv);
 }

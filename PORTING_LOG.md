@@ -2342,3 +2342,30 @@ small yet and the menu re-uploads four textures a frame.**
   possible once sprites are evicted. Rectangles, crops and the fast draw aren't on the
   GS. Not tried past the main menu.
 
+## 2026-12-02 (last, 4): the owner's look at the GS menu; menus stay on the software renderer
+
+**In short: the owner looked at the GS-drawn main menu and found it worse than the software
+one: no controller icons, text harder to read. Both are true. The menus gain nothing from
+the GS (they are paced, not CPU-bound), so they are back on the software renderer; the
+GS menu path is kept behind its own switch (`gs-menus`) as the test bed for textures and
+blending. The renderer's work goes where it pays: the map.**
+
+- **No controller icons**: the overlay (`controller_overlay.cpp`) draws its glyphs and the
+  focus glow straight into the software frame at EndScene, and a GS-drawn frame doesn't
+  show that frame. Whatever draws the map on the GS has to keep showing the software frame
+  on top of it, or the overlay has to learn to draw quads.
+- **Text harder to read**: not looked into yet. Candidates: the frame is 800x600 squeezed
+  to 640x512 by the GS with nearest sampling per quad (the software path scales one whole
+  frame with linear filtering), and text tint by vertex colour as Direct3D does it rather
+  than the software renderer's remap table (`gpPaletteTable[shift + 0x34]`).
+- **The plan for the map (stage 3)**, from reading both renderers: `DrawGroundTile` gets
+  the tile and a 6x6 grid of lights with screen positions (`D2GfxLightExStrc[36]`); the
+  Direct3D renderer draws the tile's texture on that grid (or on its four corners, entries
+  0, 5, 0x23 and 0x1e, in low quality) with the lights as vertex colours, from a floor
+  texture cache (`Source/D2Direct3D/d3dFloorCache.cpp`; Glide's
+  `GLBLOCKS_RenderTileSubBlocks` rasterises a tile into a buffer). On the PS2: ground
+  tiles as GS quads first, under the software frame shown with its untouched pixels
+  transparent, so sprites, walls, the UI and the overlay stay as they are. What that
+  breaks until it moves too: anything the software renderer blends against the ground
+  (shadows, transparent sprites, lights) blends against nothing.
+
