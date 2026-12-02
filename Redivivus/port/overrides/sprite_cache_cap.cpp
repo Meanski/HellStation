@@ -55,7 +55,13 @@ constexpr uint32_t kSmallRamSoundCache = HS_SOUND_CACHE_KIB << 10;
 // tile cache holds only wall tiles and floors on their way to GS memory: 1,280 KiB of
 // its 2,048 go to the sprite cache (and its arena, fog_exact_alloc.cpp).
 extern "C" int hs_gs_enabled(void) __attribute__((weak));
-constexpr uint32_t kGsMoved = 1280u << 10;
+// 0 for now: with 1,280 KiB moved the benchmark fight ran in 114.7 s for 121.5, but two
+// runs of fights through the acts stormed in Act 3 (670-830 ms frames) and halted in
+// Act 4 with the heap in pieces (PORTING_LOG, 2026-12-03).
+#ifndef HS_GS_TILE_MEMORY_TO_SPRITES_KIB
+#  define HS_GS_TILE_MEMORY_TO_SPRITES_KIB 0
+#endif
+constexpr uint32_t kGsMoved = (uint32_t)HS_GS_TILE_MEMORY_TO_SPRITES_KIB << 10;
 bool gs_ground() { return hs_gs_enabled && hs_gs_enabled(); }
 uint32_t sprite_cap() { return kSmallRamSpriteCache + (gs_ground() ? kGsMoved : 0); }
 uint32_t tile_cap() { return kSmallRamTileLru - (gs_ground() ? kGsMoved : 0); }

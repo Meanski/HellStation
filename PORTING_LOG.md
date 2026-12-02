@@ -2436,4 +2436,21 @@ has (an aura draws a black halo).** `docs/devlog/2026-12-03-gs-ground-tiles-town
   evening, about 140 the morning before), frames 40.9 ms on average against the game's
   40 ms pace, 512-767 decodes for the 1,280 of two days ago, no texture uploads in the
   last window, no halt, no TLB miss. One run each: the fight varies by 7% run to run.
+- **2026-12-03: the memory move doesn't survive a long session; it is off.** Fights
+  through the acts with `gs-renderer` (`drive.py acts 4`), three runs:
+  - with 1,280 KiB moved to the sprite cache: Act 3's field at 670 ms a frame for 750
+    frames (176 MB read from disc in 250 of them), then a halt arriving in Act 4
+    (138 KiB asked, 1,690 KiB free, largest piece 133);
+  - the same with evict-to-fit bounded (after 24 sprites the block goes to the heap if
+    the heap can hold it): Act 3 at 500-840 ms for 1,000 frames, a halt in Act 4's field
+    (75 KiB asked, 1,312 free, largest 69);
+  - with nothing moved (GS ground only): no halt through Act 4's field, 13,250 frames;
+    the known slow arrival in Act 4's town (390-990 ms for about 750 frames, Tyrael);
+    the driver then missed the waypoint to Act 5 (the player didn't move), as once before.
+  So the GS ground is sound over a long session and the bigger sprite arena isn't: the
+  arena and the heap both end up in pieces, and evict-to-fit then empties the cache for
+  one block. `HS_GS_TILE_MEMORY_TO_SPRITES_KIB` (0) keeps the code. The benchmark's
+  114.7 s was with the move; without it the figure is the 121.5 s above. What the tile
+  cache no longer needs is still there to use, but it needs a sprite cache that doesn't
+  fragment (fixed-size slots, or compaction), not just a bigger one.
 

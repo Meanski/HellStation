@@ -57,7 +57,10 @@ HS_FOG_CC void* hs_orig_AllocAndLoad(D2PoolManagerStrc*, char*, uint32_t*, char*
 }
 
 extern "C" int hs_sprite_make_room(int line) __attribute__((weak));
-extern "C" int hs_gs_enabled(void) __attribute__((weak));  // backend/ps2/video.cpp  // d2cmp.cpp
+extern "C" int hs_gs_enabled(void) __attribute__((weak));  // backend/ps2/video.cpp
+#ifndef HS_GS_TILE_MEMORY_TO_SPRITES_KIB  // sprite_cache_cap.cpp has the why
+#  define HS_GS_TILE_MEMORY_TO_SPRITES_KIB 0
+#endif  // d2cmp.cpp
 extern "C" int hs_heap_room(size_t* freeBytes, size_t* largest) __attribute__((weak));  // backend/ps2/memory.cpp
 // The file asking, while take() is in raw_alloc: for the heap's last resort (d2cmp.cpp).
 extern "C" { extern const char* volatile hs_fog_request_file; }
@@ -240,7 +243,7 @@ void* arena_alloc(Arena& a, size_t bytes) {
     if (!a.base) {
         // The sprite arena takes the 1,280 KiB the tile cache gives up when the GS draws
         // the ground (sprite_cache_cap.cpp).
-        if (&a == &g_sprite && hs_gs_enabled && hs_gs_enabled()) a.bytes += 1280u << 10;
+        if (&a == &g_sprite && hs_gs_enabled && hs_gs_enabled()) a.bytes += (size_t)HS_GS_TILE_MEMORY_TO_SPRITES_KIB << 10;
         a.base = (uint8_t*)hs_vm_reserve(a.bytes, 64);
         if (!a.base) { a.bytes = 0; return nullptr; }
         a.free[0] = {0, (uint32_t)a.bytes};
@@ -322,6 +325,14 @@ Hdr* raw_alloc(size_t n) {
         // otherwise the cache's oldest sprites make room for it here (d2cmp.cpp).
         if (!h && a == &g_sprite && &hs_sprite_make_room && !heap_roomy(n))
             for (int round = 0; round < 200 && !h; round++) {  // three sprites a round; a big file can need most of the arena
+                // After 24 sprites the arena's room is there but in pieces (the oldest
+                // entries aren't neighbours): if the heap can hold the block at all, it
+                // goes there, rather than the whole cache going out for one block. That
+                // happened every frame in Act 3: 176 MB read in 250 frames of 670 ms.
+                if (round >= 8) {
+                    size_t freeBytes = 0, largest = 0;
+                    if (hs_heap_room(&freeBytes, &largest) && largest >= n + (64u << 10)) break;
+                }
                 if (!hs_sprite_make_room(g_requestLine)) break;
                 h = (Hdr*)arena_alloc(*a, sizeof(Hdr) + n);
             }
