@@ -23,7 +23,9 @@ GS (they blend against nothing now: black halos), the light grid, tiles' RAM cop
 "a hardware renderer", has the stages). Before stage 3, budget GS memory on paper (frame
 buffers, power-of-two textures, palettes). The DCC decoder is not worth rewriting: profiled,
 it is 1.3% of a fight (ground tiles are 17%; a decode's 13 ms is mostly the file read and
-the wait for it). Hitches are those waits: look at the read path, not the decoder. Side
+the wait for it). Hitches are those waits, and half of the waiting is behind streamed
+sound on the I/O thread: sound off is 108.7 s for 129.5 (PORTING_LOG, 2026-12-03, evening).
+Next for fights: sound encoding out of the reads' way. Side
 job: cold data out of RAM (string tables 1.2 MB, raw tables 2.1 MB). Act 4's town needs
 Tyrael's 1.8 MB of files somewhere other than the sprite arena.
 Parked, the owner undecided: fewer facings and no auras while the cache thrashes.

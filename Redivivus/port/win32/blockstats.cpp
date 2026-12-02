@@ -11,6 +11,13 @@ hs_block_stats g_stats;
 }  // namespace
 
 void hs_mark_main_thread(void) { g_mainTid = GetCurrentThreadId(); }
+static uint32_t g_waitHist[5], g_waitHistMs[5];
+void hs_block_wait_hist_report(void) {
+    hs_log("  main thread waits by length: 0-1 ms %u (%u ms), 2-4 ms %u (%u), 5-16 ms %u (%u), 17-64 ms %u (%u), longer %u (%u)",
+           (unsigned)g_waitHist[0], (unsigned)g_waitHistMs[0], (unsigned)g_waitHist[1], (unsigned)g_waitHistMs[1], (unsigned)g_waitHist[2],
+           (unsigned)g_waitHistMs[2], (unsigned)g_waitHist[3], (unsigned)g_waitHistMs[3], (unsigned)g_waitHist[4], (unsigned)g_waitHistMs[4]);
+    for (int i = 0; i < 5; i++) g_waitHist[i] = g_waitHistMs[i] = 0;
+}
 void hs_block_note(int kind, uint32_t ms, uint32_t n) {
     // Reads by any thread (unlocked: a lost count now and then is only noise).
     if (kind == 0) { g_stats.allReadMs += ms; g_stats.allReads++; g_stats.allReadKiB += n >> 10; }
@@ -19,7 +26,13 @@ void hs_block_note(int kind, uint32_t ms, uint32_t n) {
     if (!g_mainTid || GetCurrentThreadId() != g_mainTid) return;
     switch (kind) {
         case 0: g_stats.readMs += ms; g_stats.reads++; g_stats.readKiB += n >> 10; break;
-        case 1: g_stats.waitMs += ms; g_stats.waits++; break;
+        case 1:
+            g_stats.waitMs += ms;
+            g_stats.waits++;
+            // How long the main thread's waits are: 0-1, 2-4, 5-16, 17-64 and over 64 ms.
+            g_waitHist[ms <= 1 ? 0 : ms <= 4 ? 1 : ms <= 16 ? 2 : ms <= 64 ? 3 : 4]++;
+            g_waitHistMs[ms <= 1 ? 0 : ms <= 4 ? 1 : ms <= 16 ? 2 : ms <= 64 ? 3 : 4] += ms;
+            break;
         default: g_stats.sleepMs += ms; g_stats.sleeps++; break;
     }
 }

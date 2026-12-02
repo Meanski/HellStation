@@ -25,7 +25,7 @@
 // which also lets lower-priority threads run, since the EE never time-slices.
 #include <kernel.h>
 #include <unistd.h>
-struct hs_mutex { volatile int owner; int depth; };
+struct hs_mutex { volatile int owner; int depth; volatile int waiter; };  // waiter: a thread asleep for it (id + 1)
 // A condition is the list of threads waiting on it; a waiter sleeps
 // (SleepThread) until a broadcast wakes it (WakeupThread) or its timeout's
 // alarm does. Waiting used to be polling in 2 ms sleeps with the broadcast a
@@ -38,7 +38,7 @@ struct hs_cond { int waiters[kCondWaiters]; int n; };
 static int self_id() { return GetThreadId() + 1; }  // 0 means "free"
 
 extern "C" {
-hs_mutex* hs_mutex_create(void) { return new hs_mutex{0, 0}; }
+hs_mutex* hs_mutex_create(void) { return new hs_mutex{0, 0, 0}; }
 void hs_mutex_destroy(hs_mutex* m) { delete m; }
 int hs_mutex_trylock(hs_mutex* m) {
     int me = self_id();
@@ -46,12 +46,14 @@ int hs_mutex_trylock(hs_mutex* m) {
     if (__sync_bool_compare_and_swap(&m->owner, 0, me)) { m->depth = 1; return 1; }
     return 0;
 }
-void hs_mutex_lock(hs_mutex* m) {
-    while (!hs_mutex_trylock(m)) usleep(100);
-}
+void hs_mutex_lock(hs_mutex* m);  // below: it sleeps through the timekeeper
 void hs_mutex_unlock(hs_mutex* m) {
     if (m->owner != self_id()) return;
-    if (--m->depth == 0) __sync_lock_test_and_set(&m->owner, 0);
+    if (--m->depth != 0) return;
+    __sync_lock_test_and_set(&m->owner, 0);
+    // A thread asleep for this lock is woken now, not at its next poll.
+    int w = m->waiter;
+    if (w && __sync_bool_compare_and_swap(&m->waiter, w, 0)) WakeupThread(w - 1);
 }
 
 hs_cond* hs_cond_create(void) { return new hs_cond{}; }
@@ -108,6 +110,40 @@ int claim_sleeper(int self, uint32_t deadline) {
     return -1;
 }
 }  // namespace
+
+// A held lock: the first waiter registers and sleeps until the unlock wakes it (or
+// the timekeeper does, 2 ms on: a missed wake-up costs that, never a hang); further
+// waiters poll as before. Polling alone cost the main thread about 7 ms each time it
+// met Storm's stream lock held by the I/O thread, 360 times in a bad 250 frames:
+// 17.5 s of a 120 s fight (PORTING_LOG, 2026-12-03).
+extern "C" void hs_mutex_lock(hs_mutex* m) {
+    if (hs_mutex_trylock(m)) return;
+    start_timekeeper();
+    int self = GetThreadId(), me = self + 1;
+    for (;;) {
+        if (!__sync_bool_compare_and_swap(&m->waiter, 0, me)) {  // someone else is the registered waiter
+            usleep(100);
+            if (hs_mutex_trylock(m)) return;
+            continue;
+        }
+        if (hs_mutex_trylock(m)) {  // freed between the first try and registering
+            __sync_bool_compare_and_swap(&m->waiter, me, 0);
+            return;
+        }
+        int slot = claim_sleeper(self, hs_ticks_ms() + 2);
+        if (slot >= 0) {
+            SleepThread();
+            DIntr();
+            g_sleepers[slot].thread = 0;
+            EIntr();
+            CancelWakeupThread(self);
+        } else {
+            usleep(100);
+        }
+        __sync_bool_compare_and_swap(&m->waiter, me, 0);
+        if (hs_mutex_trylock(m)) return;
+    }
+}
 
 // Callers hold `m` and re-check their condition after every return (spurious
 // wake-ups are part of the contract). Broadcasts are made holding `m` too, so

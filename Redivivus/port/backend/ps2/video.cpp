@@ -63,6 +63,7 @@ unsigned clut_slot(unsigned i) { return (i & ~0x18u) | ((i & 0x08u) << 1) | ((i 
 void hs_prof_start(void);            // profiler.cpp: no-ops without -DHS_PROFILE
 void hs_prof_report(unsigned frame);
 uint32_t hs_ps2_frame_no(void);
+void hs_block_wait_hist_report(void);  // win32/blockstats.cpp
 
 extern "C" {
 
@@ -190,6 +191,7 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
         hs_log("  waits by all threads: %u ms (%u); sleeps and yields by all threads: %u ms (%u)", (unsigned)b.allWaitMs,
                (unsigned)b.allWaits, (unsigned)b.allSleepMs, (unsigned)b.allSleeps);
         hs_block_sites_report();
+        hs_block_wait_hist_report();
         worst = slow = 0;
         windowStart = now;
     }

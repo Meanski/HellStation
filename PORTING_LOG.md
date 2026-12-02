@@ -2505,3 +2505,34 @@ none clean end to end; what is committed is the best of them.**
   the file read and the wait for the thread that does it, which is also what the
   hitches are (`main thread ... waits for other threads` in the frame report).
 
+## 2026-12-03 (evening): what a fight's hitches are: the main thread waiting for a read, behind sound
+
+**In short: the main thread's "waits for other threads" in a fight are one place, Storm's
+synchronous file read (`SFileReadFileEx2` hands the read to the I/O thread and waits). Most
+of those waits are under a millisecond, but 300 of 2,300 take 17-70 ms each and are 12 of
+the 16 seconds. With sound off (`-ns`) there are a third as many long ones and the fight is
+108.7 s instead of 129.5: the I/O thread is busy with streamed sound when the read
+arrives. Sound, not sprites, is the lever for fights now.**
+
+- **Found by**: the frame report's `main thread waits from` site (it resolves to
+  SFile.cpp line 4850, the `WaitForSingleObject` in `SFileReadFileEx2`; an earlier
+  reading of it as `SFileDdaEnd` was against the wrong ELF) and a histogram of the main
+  thread's wait lengths, new in the frame report (`main thread waits by length`).
+- **The seeded benchmark fight, software renderer, one run each**:
+
+  | waits of | 0-1 ms | 2-4 ms | 5-16 ms | 17-64 ms | longer | total |
+  |-|-|-|-|-|-|-|
+  | sound on | 1,269 (0.8 s) | 440 (1.2 s) | 282 (1.9 s) | 263 (7.9 s) | 45 (4.3 s) | 16.1 s |
+  | sound off | 1,312 (0.7 s) | 374 (1.0 s) | 276 (1.8 s) | 80 (2.3 s) | 23 (2.4 s) | 8.1 s |
+
+  Fight 129.5 s and 45.0 ms a frame with sound, 108.7 s and 39.2 ms without. The file
+  reads themselves are about 0.1 ms each (1,470 reads in 158 ms in a busy window).
+- **Not the cause, though fixed on the way**: the EE's lock (`hs_mutex_lock`) polled a
+  held lock in 100 us sleeps; its first waiter is now woken at the unlock. The benchmark
+  didn't change (16.9 s of waits for 17.6): these waits are for an event, not a lock.
+- **Next**: what the I/O thread is doing for those 17-70 ms. Candidates, by what is
+  known: a streamed sound's chunk unpacked (ADPCM) and encoded for the SPU2 at Unlock
+  (`backend/ps2/audio.cpp`: 35-70% of that encoding is of sound never played, NEXT.md's
+  parked "lazy sound encoding"), all at a priority above the game's. Encoding off the I/O
+  thread, or only just ahead of the play position, would take it out of the reads' way.
+
