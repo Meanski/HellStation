@@ -265,6 +265,7 @@ static void check_delete() {
 }
 
 extern "C" int hs_keep_background_sprite_loads;
+extern "C" int hs_gs_renderer;  // video.cpp
 int main(int argc, char** argv) {
     SifInitRpc(0);
     s_fileioPatch = sbv_patch_fileio();
@@ -335,6 +336,10 @@ int main(int argc, char** argv) {
     {  // a test switch (overrides/dcc_timing.cpp); with no host the open just fails
         int fd = open("host:sprite-async", O_RDONLY);
         if (fd >= 0) { close(fd); hs_keep_background_sprite_loads = 1; hs_log("test: background sprite loads kept (sprite-async)"); }
+    }
+    {  // the hardware renderer, while it is being built (overrides/renderer_ps2.cpp)
+        int fd = open("host:gs-renderer", O_RDONLY);
+        if (fd >= 0) { close(fd); hs_gs_renderer = 1; hs_log("test: drawing on the GS where the renderer can (gs-renderer)"); }
     }
     return hs_game_main(argc, argv);
 }

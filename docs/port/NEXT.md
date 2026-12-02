@@ -13,8 +13,10 @@ Draw tiles and sprites as GS textures instead of in software, so drawing leaves 
 the tile and sprite caches leave main RAM for the GS's 4 MB. The game draws through one
 table (`D2RendererFunctionsStrc`); Blizzard's Direct3D renderer in `Source/D2Direct3D` is
 the worked example. Stage 1 is in (`overrides/renderer_ps2.cpp`: the port's own table,
-counting and forwarding; a frame is about 250 quads and at most 8 palettes). Next: stage 2,
-menus and UI images on the GS; then ground tiles, then sprites (PORTING_LOG, 2026-12-02,
+counting and forwarding; a frame is about 250 quads and at most 8 palettes). Stage 2 has
+begun: with a file `gs-renderer` beside the ELF the main menu is drawn by the GS (off by
+default; PORTING_LOG, "stage 2 begun", lists what is open). Next: finish stage 2 (texture
+memory, atlas pages, the other menus); then ground tiles, then sprites (PORTING_LOG, 2026-12-02,
 "a hardware renderer", has the stages). Before stage 3, budget GS memory on paper (frame
 buffers, power-of-two textures, palettes). Side jobs: a faster DCC decoder (13.6 ms a
 decode now; profile first), cold data out of RAM (string tables 1.2 MB, raw tables 2.1 MB).

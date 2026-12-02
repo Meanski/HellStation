@@ -18,6 +18,8 @@
 #include <cstring>
 
 #include "Source/D2gfx/D2GFX.h"
+#include "Source/D2CMP/D2CMP.h"
+#include "Source/D2Client/D2GfxDataStrc.h"
 #include "Redivivus/port/platform.h"
 
 namespace D2Gdi::Renderer::Windowed { extern D2RendererFunctionsStrc WindowedFunctionTable; }
@@ -65,12 +67,69 @@ void end_frame() {
     memset(&g_n, 0, sizeof g_n);
 }
 
+// ---- Stage 2: images on the GS (PS2 only; the hooks are null elsewhere) ----------
+// Used for frames with no map in them (the menus), when the boot switch is set: the
+// in-game kinds aren't on the GS yet, and a frame is one or the other.
+extern "C" {
+int hs_gs_enabled(void) __attribute__((weak));
+int hs_gs_texture_find(const void* key, uint32_t key2) __attribute__((weak));
+int hs_gs_texture_put(const void* key, uint32_t key2, const uint8_t* pixels, int tw, int th) __attribute__((weak));
+void hs_gs_quad(int handle, int x, int y, int w, int h, int tw, int th, int blend, uint32_t rgb, int alpha) __attribute__((weak));
+}
+bool g_hwFrame;          // this frame's images go to the GS
+uint32_t g_mapDraws;     // ground and wall tiles drawn this frame
+BYTE* g_paletteTables[0x48];  // SetPaletteTable's 0x48 tables, copied as the renderers do: [0x45] is the text colours, three bytes each
+alignas(64) uint8_t g_raster[256 * 256];
+
+int pow2(int n) { int p = 16; while (p < n) p <<= 1; return p; }
+// The sprite's frame as a GS texture and a quad, as the Direct3D renderer places it
+// (RENDERER_DIRECT3D_UploadTextureToCache and DrawPalettedQuad). False: not drawn
+// here (too big, no memory), and the caller falls back to nothing this frame.
+bool hw_image(D2GfxDataStrc* pData, int x, int y, int mode, BYTE* pPalette, uint32_t rgb) {
+    namespace Cel = D2CMP::SRC::CelCmp;
+    if (!D2CMP::SRC::SpriteCache::SPRITECACHE_GetOrLoadSprite(pData, 0, 1) || !pData->pDC6Block) return false;
+    DC6Block* b = pData->pDC6Block;
+    int w = Cel::GetDC6Width(b), h = Cel::GetDC6Height(b), ox = Cel::GetDC6OffsetX(b), oy = Cel::GetDC6OffsetY(b);
+    if (w <= 0 || h <= 0 || w > 256 || h > 256) return false;
+    int tw = pow2(w), th = pow2(h);
+    // The block's address can be reused by another sprite: its size and offsets ride in the key.
+    uint32_t key2 = (uint32_t)w | (uint32_t)h << 9 | ((uint32_t)(ox & 0x3f) << 18) | ((uint32_t)(oy & 0x3f) << 24) ^
+                    (uint32_t)(uintptr_t)pPalette * 2654435761u;
+    int tex = hs_gs_texture_find(b, key2);
+    if (tex < 0) {
+        memset(g_raster, 0, (size_t)tw * th);
+        Cel::CELCMP_DrawCelFrame(pData, -ox, th - oy - 1, 0, 0, g_raster, th, tw, nullptr, nullptr, pPalette);
+        tex = hs_gs_texture_put(b, key2, g_raster, tw, th);
+        if (tex < 0) return false;
+    }
+    // Draw modes as the Direct3D renderer maps them (SetDrawModeAndGetAlpha): 5 and 7
+    // solid, 3 additive, 0-2 a quarter, a half and three quarters. 4 (darken: the
+    // screen times the sprite) has no GS blend; a half-strength blend stands in.
+    int blend = mode == 3 ? 1 : 0;
+    int alpha = mode == 0 ? 0x20 : mode == 1 || mode == 4 ? 0x40 : mode == 2 ? 0x60 : 0x80;
+    hs_gs_quad(tex, x + ox, y + oy - th, tw, th, tw, th, blend, rgb, alpha);
+    return true;
+}
+uint32_t tint_of(int table) {  // a text colour: gpPaletteTable[0x45], three bytes an entry
+    if (table <= 0 || table > 20 || !g_paletteTables[0x45]) return 0x808080;
+    const uint8_t* c = g_paletteTables[0x45] + table * 3;
+    return (uint32_t)(c[0] >> 1) | (uint32_t)(c[1] >> 1) << 8 | (uint32_t)(c[2] >> 1) << 16;
+}
+void __fastcall SetPaletteTable(BYTE** ppTables) {
+    memcpy(g_paletteTables, ppTables, sizeof g_paletteTables);
+    g_soft.nfpSetPaletteTable(ppTables);
+}
+
 BOOL __fastcall EndScene1() {
+    // Next frame's images go to the GS when this one drew no map.
+    g_hwFrame = hs_gs_enabled && hs_gs_enabled() && !g_mapDraws;
+    g_mapDraws = 0;
     end_frame();
     return g_soft.fpEndScene1();
 }
 void __fastcall DrawGroundTile(D2TileLibraryEntryStrc* a, D2GfxLightExStrc* b, int c, int d, int e, int f, BYTE g, int h, void* i) {
     g_n.calls[kGround]++;
+    g_mapDraws++;
     g_soft.nfpDrawGroundTile(a, b, c, d, e, f, g, h, i);
 }
 void __fastcall DrawPerspectiveImage(D2GfxDataStrc* a, int b, int c, DWORD d, int e, int f, BYTE* g) {
@@ -81,12 +140,14 @@ BOOL __fastcall DrawImage(D2GfxDataStrc* pData, int x, int y, DWORD gamma, int m
     g_n.calls[kImage]++;
     g_n.mode[mode & 15]++;
     note_table(pPalette);
+    if (g_hwFrame && hw_image(pData, x, y, mode, pPalette, 0x808080)) return 1;
     return g_soft.nfpDrawImage(pData, x, y, gamma, mode, pPalette);
 }
 void __fastcall DrawShiftedImage(D2GfxDataStrc* pData, int x, int y, DWORD gamma, DRAWMODE mode, GLOBALPALLETE table) {
     g_n.calls[kShifted]++;
     g_n.mode[(int)mode & 15]++;
     note_table((const void*)(uintptr_t)(0x10000u + (unsigned)table));  // a table number, kept apart from pointers
+    if (g_hwFrame && hw_image(pData, x, y, (int)mode, nullptr, tint_of((int)table))) return;
     g_soft.nfpDrawShiftedImage(pData, x, y, gamma, mode, table);
 }
 void __fastcall DrawVerticalCropImage(D2GfxDataStrc* a, int b, int c, int d, int e, int f) {
@@ -141,6 +202,7 @@ struct Install {
         g_soft = D2Gdi::Renderer::Windowed::WindowedFunctionTable;
         hs_renderer_table = g_soft;
         hs_renderer_table.fpEndScene1 = EndScene1;
+        hs_renderer_table.nfpSetPaletteTable = SetPaletteTable;
         hs_renderer_table.nfpDrawGroundTile = DrawGroundTile;
         hs_renderer_table.nfpDrawPerspectiveImage = DrawPerspectiveImage;
         hs_renderer_table.nfpDrawImage = DrawImage;

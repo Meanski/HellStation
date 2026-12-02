@@ -2303,3 +2303,36 @@ on screen changes.**
   moves); 5, lights, the automap, cutscenes, then the RAM caches retired and measured.
   The software path stays selectable throughout as fallback and reference image.
 
+## 2026-12-02 (last, 3): a hardware renderer, stage 2 begun: the main menu drawn by the GS
+
+**In short: with a file `gs-renderer` beside the ELF, frames with no map in them (the menus)
+are drawn as GS textures: each sprite frame an 8-bit texture with the game's palette as its
+CLUT, each draw a quad. The main menu comes out right at the software renderer's speed
+(42.8 ms a frame; the menu is paced, not bound). Off by default: texture memory is too
+small yet and the menu re-uploads four textures a frame.**
+`docs/devlog/2026-12-02-gs-renderer-main-menu.png`
+
+- **GS side** (`backend/ps2/video.cpp`): `hs_gs_texture_find/put` and `hs_gs_quad`.
+  Textures live in the GS memory the frame buffers and the software frame's texture leave
+  (1,022 KiB with the switch on: the software texture is 1024x512 then), sorted by address,
+  least recently drawn first out; one drawn this frame is only evicted after the queue has
+  been drawn. A frame that drew any quad is shown instead of the software frame.
+- **Game side** (`overrides/renderer_ps2.cpp`): `DrawImage` and `DrawShiftedImage` as the
+  Direct3D renderer does them: the frame rasterised by `CELCMP_DrawCelFrame` into a
+  power-of-two buffer, the quad at x + offsetX, y + offsetY - height; blend modes 5/7
+  solid, 3 additive, 0-2 by vertex alpha, 4 (darken) a half blend for now; text colour a
+  vertex tint from palette table 0x45.
+- **Learned the hard way**: an 8-bit texture's footprint isn't w*h. The GS keeps 8-bit
+  texels in 128x64 pages of Z-ordered 16x16 blocks, so a 32x256 strip takes four pages and
+  drew over its neighbours (the menu's right edge) until sized so. The menus are 800x600:
+  the software frame's texture has to stay 1024 tall without the switch. A weak reference
+  to a variable in the backend read as null from the overrides; a function works.
+  `SetPaletteTable`'s array is copied at the call, not kept.
+- **Open before stage 2 is done**: 996 uploads in 250 frames (the background alone is
+  twelve pieces, about 600 KiB with power-of-two padding, and the logo animates): pack
+  small images and glyphs into atlas pages, and take the frame buffers to 16 bits or the
+  software texture away in menus. The controller's glow (drawn into the software frame)
+  doesn't show. Texture keys are a block's address plus its size: a stale match is
+  possible once sprites are evicted. Rectangles, crops and the fast draw aren't on the
+  GS. Not tried past the main menu.
+

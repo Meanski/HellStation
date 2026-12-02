@@ -23,9 +23,11 @@
 #include <gsKit.h>
 #include <malloc.h>
 
+extern "C" { int hs_gs_renderer; }  // set at boot (main.cpp: a file "gs-renderer" beside the ELF)
+
 namespace {
 constexpr int kTexW = 1024;
-constexpr int kTexH = 1024;
+int kTexH = 1024;  // the menus are 800x600; 512 when the GS renderer draws those itself (hs_video_open)
 GSGLOBAL* g_gs;
 GSTEXTURE g_tex;
 int g_frameW, g_frameH;
@@ -50,6 +52,9 @@ int on_vblank(int) {
 }
 
 // CSM1 CLUT: entries 8-15 and 16-23 of each 32-entry block are swapped.
+uint32_t g_palette[256];  // the game's palette as last presented (0x00RRGGBB)
+bool g_drawnOnce, g_hwOpen;
+uint32_t g_hwFrame = 1;
 unsigned clut_slot(unsigned i) { return (i & ~0x18u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1); }
 }  // namespace
 
@@ -71,6 +76,7 @@ int hs_video_open(int width, int height, const char*) {
         gsKit_init_screen(g_gs);
         gsKit_mode_switch(g_gs, GS_ONESHOT);
 
+        if (hs_gs_renderer) kTexH = 512;  // 512 KiB of GS memory more for textures
         std::memset(&g_tex, 0, sizeof g_tex);
         g_tex.Width = kTexW;
         g_tex.Height = kTexH;
@@ -99,12 +105,18 @@ void hs_video_set_title(const char*) {}
 
 void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, const uint32_t* palette) {
     if (!g_gs || width != g_frameW || height != g_frameH) hs_video_open(width, height, nullptr);
-    if (width > kTexW || height > kTexH) return;
+    for (unsigned i = 0; i < 256; i++) g_palette[i] = palette[i];
+    if (!g_hwOpen && (width > kTexW || height > kTexH)) return;
+    if (g_hwOpen) {  // this frame was drawn on the GS (hs_gs_quad): show that, not the software frame
+        gsKit_queue_exec(g_gs);
+        g_flipPending = true;
+        g_hwOpen = false;
+        g_hwFrame++;
+    } else {
     // The previous frame must be on screen before its buffer becomes the back buffer.
-    static bool drawnOnce;
     while (g_flipPending) WaitSema(g_flipSema);  // a stale signal just loops once more
-    if (drawnOnce) gsKit_switch_context(g_gs);
-    drawnOnce = true;
+    if (g_drawnOnce) gsKit_switch_context(g_gs);
+    g_drawnOnce = true;
     uint8_t* dst = (uint8_t*)g_tex.Mem;
     for (int y = 0; y < height; y++) std::memcpy(dst + y * kTexW, pixels + (ptrdiff_t)y * pitch, (size_t)width);
     u32* clut = (u32*)g_tex.Clut;
@@ -118,6 +130,7 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
                               GS_SETREG_RGBAQ(0x80, 0x80, 0x80, 0x80, 0));
     gsKit_queue_exec(g_gs);
     g_flipPending = true;  // on_vblank shows it
+    }
     // Frame pacing, logged every 250 presented frames: the longest gap and the slow frames.
     static uint32_t last, worst, slow, windowStart;
     uint32_t now = hs_ticks_ms(), dt = last ? now - last : 0;
@@ -184,3 +197,156 @@ void hs_input_show_cursor(int) {}  // D2 draws its own cursor into the frame
 }  // extern "C"
 
 uint32_t hs_ps2_frame_no(void) { return g_frameNo; }  // for the profiler's stall watchdog
+
+// ---------------------------------------------------------------------------
+// Drawing on the GS (the hardware renderer, overrides/renderer_ps2.cpp).
+// Textures are 8-bit with the game's palette as their CLUT; they live in what GS
+// memory the frame buffers and the software frame's texture leave, least recently
+// drawn first out. A frame that draws any quad here is shown instead of the
+// software frame (hs_video_present).
+namespace {
+struct HwTex {
+    const void* key;
+    uint32_t key2;
+    uint32_t vram, bytes, lastFrame;
+    uint16_t tw, th;
+};
+constexpr int kHwTexMax = 384;
+HwTex g_hwTex[kHwTexMax];
+int g_hwTexCount;
+uint32_t g_hwPoolBase, g_hwPoolEnd, g_hwClutVram;
+u32* g_hwClut;
+unsigned g_hwUploads, g_hwEvictions, g_hwQuads;
+
+// What an 8-bit texture of tw x th takes in GS memory, and its buffer width. The GS
+// stores 8-bit texels in pages of 128x64, 16x16 blocks in Z-order inside a page: a
+// texture inside one page takes the square of its longer side (a 32x32 one 1 KiB);
+// one that leaves the page in either direction takes whole pages, so a 32x256 strip
+// is four of them, not 8 KiB (it drew over its neighbours when sized as w*h).
+uint32_t hw_footprint(int tw, int th, uint32_t* tbw) {
+    if (tw <= 128 && th <= 64) {
+        int side = tw > th ? tw : th;
+        *tbw = 2;
+        return side >= 128 ? 8192u : (uint32_t)(side * side);
+    }
+    int w = tw < 128 ? 128 : tw, h = th < 64 ? 64 : th;
+    *tbw = (uint32_t)(w / 64);
+    return (uint32_t)(w * h);
+}
+void hw_init() {
+    if (g_hwPoolEnd) return;
+    g_hwClut = (u32*)memalign(128, gsKit_texture_size_ee(16, 16, GS_PSM_CT32));
+    g_hwClutVram = gsKit_vram_alloc(g_gs, gsKit_texture_size(16, 16, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
+    g_hwPoolBase = g_gs->CurrentPointer;
+    g_hwPoolEnd = 4u << 20;
+    hs_log("GS: %u KiB of GS memory for textures", (unsigned)((g_hwPoolEnd - g_hwPoolBase) >> 10));
+}
+// The lowest gap of `bytes` between the textures (kept sorted by address); -1 if none.
+int hw_find_gap(uint32_t bytes, uint32_t* at) {
+    uint32_t cursor = g_hwPoolBase;
+    for (int i = 0; i <= g_hwTexCount; i++) {
+        uint32_t next = i < g_hwTexCount ? g_hwTex[i].vram : g_hwPoolEnd;
+        if (next - cursor >= bytes) { *at = cursor; return i; }
+        if (i < g_hwTexCount) cursor = g_hwTex[i].vram + g_hwTex[i].bytes;
+    }
+    return -1;
+}
+void hw_remove(int i) {
+    std::memmove(&g_hwTex[i], &g_hwTex[i + 1], sizeof(HwTex) * (size_t)(g_hwTexCount - i - 1));
+    g_hwTexCount--;
+    g_hwEvictions++;
+}
+void hw_begin_frame() {
+    if (g_hwOpen) return;
+    while (g_flipPending) WaitSema(g_flipSema);
+    if (g_drawnOnce) gsKit_switch_context(g_gs);
+    g_drawnOnce = true;
+    g_hwOpen = true;
+    // The palette of the last frame presented: index 0 is the sprites' transparent colour.
+    for (unsigned i = 0; i < 256; i++) {
+        uint32_t c = g_palette[i];
+        g_hwClut[clut_slot(i)] = ((c >> 16) & 0xFF) | (c & 0xFF00) | ((c & 0xFF) << 16) | (i ? 0x80u << 24 : 0);
+    }
+    SyncDCache(g_hwClut, (u8*)g_hwClut + 1024);
+    gsKit_texture_send(g_hwClut, 16, 16, g_hwClutVram, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
+    gsKit_clear(g_gs, GS_SETREG_RGBAQ(0, 0, 0, 0x80, 0));
+    if (g_hwFrame % 250 == 0) {
+        uint32_t used = 0;
+        for (int i = 0; i < g_hwTexCount; i++) used += g_hwTex[i].bytes;
+        hs_log("GS: %u quads a frame, %u texture uploads and %u evictions in 250 frames, %d textures in %u of %u KiB", g_hwQuads / 250,
+               g_hwUploads, g_hwEvictions, g_hwTexCount, (unsigned)(used >> 10), (unsigned)((g_hwPoolEnd - g_hwPoolBase) >> 10));
+        g_hwQuads = g_hwUploads = g_hwEvictions = 0;
+    }
+}
+}  // namespace
+
+extern "C" {
+int hs_gs_enabled(void) { return hs_gs_renderer; }
+
+// A texture for (key, key2), or -1: the caller then gives its pixels to hs_gs_texture_put.
+int hs_gs_texture_find(const void* key, uint32_t key2) {
+    for (int i = 0; i < g_hwTexCount; i++)
+        if (g_hwTex[i].key == key && g_hwTex[i].key2 == key2) return (int)(g_hwTex[i].vram >> 8);
+    return -1;
+}
+// Uploads tw x th 8-bit pixels (powers of two; `pixels` 64-byte aligned). Returns the
+// texture's handle, or -1 when GS memory has no room even after evicting.
+int hs_gs_texture_put(const void* key, uint32_t key2, const uint8_t* pixels, int tw, int th) {
+    if (!g_gs) return -1;
+    hw_init();
+    hw_begin_frame();
+    uint32_t tbw = 2, bytes = hw_footprint(tw, th, &tbw), at = 0;
+    int slot = hw_find_gap(bytes, &at);
+    while (slot < 0 || g_hwTexCount >= kHwTexMax) {
+        // The texture drawn longest ago goes; one drawn this frame only after what is
+        // queued has been drawn with it.
+        int oldest = -1;
+        for (int i = 0; i < g_hwTexCount; i++)
+            if (oldest < 0 || g_hwTex[i].lastFrame < g_hwTex[oldest].lastFrame) oldest = i;
+        if (oldest < 0) return -1;
+        if (g_hwTex[oldest].lastFrame == g_hwFrame) gsKit_queue_exec(g_gs);
+        hw_remove(oldest);
+        slot = hw_find_gap(bytes, &at);
+    }
+    std::memmove(&g_hwTex[slot + 1], &g_hwTex[slot], sizeof(HwTex) * (size_t)(g_hwTexCount - slot));
+    g_hwTexCount++;
+    g_hwTex[slot] = {key, key2, at, bytes, g_hwFrame, (uint16_t)tw, (uint16_t)th};
+    SyncDCache((void*)pixels, (u8*)pixels + tw * th);
+    gsKit_texture_send((u32*)pixels, tw, th, at, GS_PSM_T8, tbw, GS_CLUT_TEXTURE);
+    g_hwUploads++;
+    return (int)(at >> 8);
+}
+// A textured quad in the game's 640x480 coordinates. blend: 0 the texture's own alpha
+// times `alpha` (0x80 opaque), 1 additive. rgb: 0x80 a channel leaves the texture as is.
+void hs_gs_quad(int handle, int x, int y, int w, int h, int tw, int th, int blend, uint32_t rgb, int alpha) {
+    if (!g_gs || handle < 0) return;
+    hw_begin_frame();
+    uint32_t vram = (uint32_t)handle << 8;
+    for (int i = 0; i < g_hwTexCount; i++)
+        if (g_hwTex[i].vram == vram) { g_hwTex[i].lastFrame = g_hwFrame; break; }
+    GSTEXTURE t;
+    std::memset(&t, 0, sizeof t);
+    t.Width = tw;
+    t.Height = th;
+    t.PSM = GS_PSM_T8;
+    t.ClutPSM = GS_PSM_CT32;
+    uint32_t tbw = 2;
+    hw_footprint(tw, th, &tbw);
+    t.TBW = tbw;
+    t.Vram = vram;
+    t.VramClut = g_hwClutVram;
+    t.Filter = GS_FILTER_NEAREST;
+    static int s_blend = -1;
+    if (blend != s_blend || g_hwQuads == 0) {
+        s_blend = blend;
+        g_gs->PrimAlphaEnable = GS_SETTING_ON;
+        gsKit_set_primalpha(g_gs, blend == 1 ? GS_SETREG_ALPHA(0, 2, 0, 1, 0) : GS_SETREG_ALPHA(0, 1, 0, 1, 0), 0);
+        gsKit_set_test(g_gs, GS_ATEST_ON);
+    }
+    float sx = (float)g_gs->Width / (float)(g_frameW ? g_frameW : 640), sy = (float)g_gs->Height / (float)(g_frameH ? g_frameH : 480);
+    gsKit_prim_sprite_texture(g_gs, &t, (float)x * sx, (float)y * sy, 0.0f, 0.0f, (float)(x + w) * sx, (float)(y + h) * sy, (float)w,
+                              (float)h, 1, GS_SETREG_RGBAQ(rgb & 0xFF, (rgb >> 8) & 0xFF, (rgb >> 16) & 0xFF, alpha, 0));
+    g_hwQuads++;
+}
+}  // extern "C"
+
