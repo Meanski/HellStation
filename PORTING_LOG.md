@@ -2411,4 +2411,21 @@ has (an aura draws a black halo).** `docs/devlog/2026-12-03-gs-ground-tiles-town
   round a 160x80 diamond; the aura's frames). Packing two diamonds into one buffer, or
   the software frame's texture (1 MB, 1024x1024 only for the 800x600 menus) cut to 512
   rows while a game is running, would each about double what fits.
+- **2026-12-03, morning: the ground lit at its corners, and 2.3 MB of GS memory.** The
+  owner watched a run: in-game it looks right, the flat lighting is the visible fault,
+  fights are still slow. (`docs/devlog/2026-12-03-gs-ground-lit.png`)
+  - *Light*: a tile's light table is entries of 12 bytes (intensity first), eight to a
+    row, the tile's 6x6 points from row 1, column 1 (`fpDrawGroundTile` in D2gfx reads
+    it so; the Direct3D renderer's indexes 0, 5, 0x23, 0x1e are another table and read
+    garbage here). `hs_gs_tile` draws the tile's rectangle as four shaded triangles round
+    its centre, the diamond's four corner lights carried out to the rectangle's corners,
+    so neighbours still overlap as rectangles and no seam shows.
+  - *GS memory*: the software frame's texture is 1024x1024 only for the 800x600 menus.
+    It is sent whole every frame, so it can move: with a frame of 512 rows or fewer it is
+    1024x512 at the very top and the pool ends there (2,301 KiB), and a tall frame takes
+    512 KiB back (textures there are dropped). Fight in the Black Marsh: 44-66 uploads
+    in 250 frames (it was 950-1,200), none standing.
+  - *Two mistakes on the way*, both visible as tiles full of other pictures: lending the
+    half of the texture the frame itself was using, and the software path's whole-height
+    upload writing the last menu's rows over tiles.
 

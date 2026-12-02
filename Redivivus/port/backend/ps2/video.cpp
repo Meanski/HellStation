@@ -52,6 +52,7 @@ int on_vblank(int) {
 }
 
 // CSM1 CLUT: entries 8-15 and 16-23 of each 32-entry block are swapped.
+void hw_lend(bool lend);
 uint32_t g_palette[256];  // the game's palette as last presented (0x00RRGGBB)
 bool g_drawnOnce, g_hwOpen;
 int g_hwQuadsBlend = -1;
@@ -90,7 +91,11 @@ int hs_video_open(int width, int height, const char*) {
         g_tex.Mem = (u32*)memalign(128, gsKit_texture_size_ee(kTexW, kTexH, GS_PSM_T8));
         g_tex.Clut = (u32*)memalign(128, gsKit_texture_size_ee(16, 16, GS_PSM_CT32));
         std::memset(g_tex.Mem, 0, gsKit_texture_size_ee(kTexW, kTexH, GS_PSM_T8));
-        g_tex.Vram = gsKit_vram_alloc(g_gs, gsKit_texture_size(kTexW, kTexH, GS_PSM_T8), GSKIT_ALLOC_USERBUFFER);
+        // With the GS renderer the software frame's texture sits at the top of GS memory:
+        // its lower half (rows 512 and up, used only by the 800x600 menus) is lent to the
+        // texture pool while frames are 512 rows or fewer (hw_begin_frame, hs_video_present).
+        if (hs_gs_renderer && !hs_gs_menus) g_tex.Vram = (4u << 20) - (u32)(kTexW * kTexH);
+        else g_tex.Vram = gsKit_vram_alloc(g_gs, gsKit_texture_size(kTexW, kTexH, GS_PSM_T8), GSKIT_ALLOC_USERBUFFER);
         g_tex.VramClut = gsKit_vram_alloc(g_gs, gsKit_texture_size(16, 16, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
         hs_log("GS: display %dx%d, frame texture %dx%d PSMT8", g_gs->Width, g_gs->Height, kTexW, kTexH);
         ee_sema_t sema = {};
@@ -110,6 +115,7 @@ void hs_video_set_title(const char*) {}
 void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, const uint32_t* palette) {
     if (!g_gs || width != g_frameW || height != g_frameH) hs_video_open(width, height, nullptr);
     for (unsigned i = 0; i < 256; i++) g_palette[i] = palette[i];
+    if (height > 512) hw_lend(false);  // a tall frame (a menu) needs its texture whole
     if (!g_hwOpen && (width > kTexW || height > kTexH)) return;
     if (g_hwOpen) {  // this frame was drawn on the GS (hs_gs_quad)
         // The software frame on top, its untouched pixels (index 0) transparent: what the
@@ -122,7 +128,11 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
                 uint32_t c = palette[i];
                 clut[clut_slot(i)] = ((c >> 16) & 0xFF) | (c & 0xFF00) | ((c & 0xFF) << 16) | (i ? 0x80u << 24 : 0);
             }
+            // Only the frame's own rows: from row 512 down the texture's memory is on loan (hw_lend).
+            int whole = g_tex.Height;
+            if (height <= 512) g_tex.Height = 512;
             gsKit_texture_upload(g_gs, &g_tex);
+            g_tex.Height = whole;
             g_gs->PrimAlphaEnable = GS_SETTING_ON;
             gsKit_set_primalpha(g_gs, GS_SETREG_ALPHA(0, 1, 0, 1, 0), 0);
             g_tex.Filter = GS_FILTER_NEAREST;  // linear would blend the transparent colour into edges
@@ -147,7 +157,13 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
         uint32_t c = palette[i];  // 0x00RRGGBB -> GS ABGR, alpha 0x80 = opaque
         clut[clut_slot(i)] = ((c >> 16) & 0xFF) | (c & 0xFF00) | ((c & 0xFF) << 16) | (0x80u << 24);
     }
-    gsKit_texture_upload(g_gs, &g_tex);
+    {   // only the frame's own rows when the rest of the texture's memory is on loan (hw_lend):
+        // a whole upload wrote the last menu's lower rows over the floor tiles kept there
+        int whole = g_tex.Height;
+        if (hs_gs_renderer && !hs_gs_menus && height <= 512) g_tex.Height = 512;
+        gsKit_texture_upload(g_gs, &g_tex);
+        g_tex.Height = whole;
+    }
     gsKit_clear(g_gs, GS_SETREG_RGBAQ(0, 0, 0, 0x80, 0));
     gsKit_prim_sprite_texture(g_gs, &g_tex, 0, 0, 0, 0, g_gs->Width, g_gs->Height, width, height, 1,
                               GS_SETREG_RGBAQ(0x80, 0x80, 0x80, 0x80, 0));
@@ -264,7 +280,7 @@ void hw_init() {
     g_hwLuma = (u32*)memalign(128, gsKit_texture_size_ee(16, 16, GS_PSM_CT32));
     g_hwLumaVram = gsKit_vram_alloc(g_gs, gsKit_texture_size(16, 16, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
     g_hwPoolBase = g_gs->CurrentPointer;
-    g_hwPoolEnd = 4u << 20;
+    g_hwPoolEnd = hs_gs_menus ? 4u << 20 : g_tex.Vram;
     hs_log("GS: %u KiB of GS memory for textures", (unsigned)((g_hwPoolEnd - g_hwPoolBase) >> 10));
 }
 // The lowest gap of `bytes` between the textures (kept sorted by address); -1 if none.
@@ -282,8 +298,22 @@ void hw_remove(int i) {
     g_hwTexCount--;
     g_hwEvictions++;
 }
+// The software frame texture's rows from 512 down, lent to the pool or taken back.
+void hw_lend(bool lend) {
+    if (hs_gs_menus || !g_hwPoolEnd) return;
+    // The frame's texture is sent whole every frame, so it can move: at the very top as
+    // 1024x512 while lending, 512 KiB lower as 1024x1024 for a tall frame. The pool ends
+    // where it starts. (A first cut lent the half the frame itself was using.)
+    uint32_t end = (4u << 20) - (u32)(kTexW * (lend ? 512 : kTexH));
+    if (end == g_hwPoolEnd) return;
+    if (!lend)
+        while (g_hwTexCount && g_hwTex[g_hwTexCount - 1].vram + g_hwTex[g_hwTexCount - 1].bytes > end) g_hwTexCount--;
+    g_hwPoolEnd = end;
+    g_tex.Vram = end;
+}
 void hw_begin_frame() {
     if (g_hwOpen) return;
+    hw_lend(g_frameH <= 512);
     while (g_flipPending) WaitSema(g_flipSema);
     if (g_drawnOnce) gsKit_switch_context(g_gs);
     g_drawnOnce = true;
@@ -381,6 +411,48 @@ void hs_gs_quad(int handle, int x, int y, int w, int h, int tw, int th, int blen
     float sx = (float)g_gs->Width / (float)(g_frameW ? g_frameW : 640), sy = (float)g_gs->Height / (float)(g_frameH ? g_frameH : 480);
     gsKit_prim_sprite_texture(g_gs, &t, (float)x * sx, (float)y * sy, 0.0f, 0.0f, (float)(x + w) * sx, (float)(y + h) * sy, (float)w,
                               (float)h, 1, GS_SETREG_RGBAQ(rgb & 0xFF, (rgb >> 8) & 0xFF, (rgb >> 16) & 0xFF, alpha, 0));
+    g_hwQuads++;
+}
+}  // extern "C"
+
+extern "C" {
+// A floor tile: the 160x80 diamond in a 256x128 texture, lit at its four corners
+// (top, right, bottom, left; 0x80 is the texture as it is). Drawn as four triangles
+// round the centre over the tile's whole rectangle, so neighbours overlap exactly as
+// rectangles do; the rectangle's corners take the light the diamond's corners imply.
+void hs_gs_tile(int handle, int x, int y, const uint8_t light[4]) {
+    if (!g_gs || handle < 0) return;
+    hw_begin_frame();
+    uint32_t vram = (uint32_t)handle << 8;
+    for (int i = 0; i < g_hwTexCount; i++)
+        if (g_hwTex[i].vram == vram) { g_hwTex[i].lastFrame = g_hwFrame; break; }
+    GSTEXTURE t;
+    std::memset(&t, 0, sizeof t);
+    t.Width = 256;
+    t.Height = 128;
+    t.PSM = GS_PSM_T8;
+    t.ClutPSM = GS_PSM_CT32;
+    t.TBW = 4;
+    t.Vram = vram;
+    t.VramClut = g_hwClutVram;
+    t.Filter = GS_FILTER_NEAREST;
+    if (g_hwQuadsBlend != 0) {
+        g_hwQuadsBlend = 0;
+        g_gs->PrimAlphaEnable = GS_SETTING_ON;
+        gsKit_set_primalpha(g_gs, GS_SETREG_ALPHA(0, 1, 0, 1, 0), 0);
+        gsKit_set_test(g_gs, GS_ATEST_ON);
+    }
+    int T = light[0], R = light[1], B = light[2], L = light[3], C = (T + R + B + L) / 4;
+    auto clamp = [](int v) { return v < 0 ? 0 : v > 255 ? 255 : v; };
+    auto grey = [](int v) { return GS_SETREG_RGBAQ(v, v, v, 0x80, 0); };
+    int tl = clamp(T + L - C), tr = clamp(T + R - C), br = clamp(B + R - C), bl = clamp(B + L - C);
+    float sx = (float)g_gs->Width / (float)(g_frameW ? g_frameW : 640), sy = (float)g_gs->Height / (float)(g_frameH ? g_frameH : 480);
+    float x0 = (float)x * sx, y0 = (float)y * sy, x1 = (float)(x + 160) * sx, y1 = (float)(y + 80) * sy;
+    float xc = (float)(x + 80) * sx, yc = (float)(y + 40) * sy;
+    gsKit_prim_triangle_goraud_texture(g_gs, &t, x0, y0, 0.0f, 0.0f, x1, y0, 160.0f, 0.0f, xc, yc, 80.0f, 40.0f, 1, grey(tl), grey(tr), grey(C));
+    gsKit_prim_triangle_goraud_texture(g_gs, &t, x1, y0, 160.0f, 0.0f, x1, y1, 160.0f, 80.0f, xc, yc, 80.0f, 40.0f, 1, grey(tr), grey(br), grey(C));
+    gsKit_prim_triangle_goraud_texture(g_gs, &t, x1, y1, 160.0f, 80.0f, x0, y1, 0.0f, 80.0f, xc, yc, 80.0f, 40.0f, 1, grey(br), grey(bl), grey(C));
+    gsKit_prim_triangle_goraud_texture(g_gs, &t, x0, y1, 0.0f, 80.0f, x0, y0, 0.0f, 0.0f, xc, yc, 80.0f, 40.0f, 1, grey(bl), grey(tl), grey(C));
     g_hwQuads++;
 }
 }  // extern "C"

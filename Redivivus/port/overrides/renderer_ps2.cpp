@@ -78,6 +78,7 @@ int hs_gs_menus_enabled(void) __attribute__((weak));
 int hs_gs_texture_find(const void* key, uint32_t key2) __attribute__((weak));
 int hs_gs_texture_put(const void* key, uint32_t key2, const uint8_t* pixels, int tw, int th) __attribute__((weak));
 void hs_gs_quad(int handle, int x, int y, int w, int h, int tw, int th, int blend, uint32_t rgb, int alpha) __attribute__((weak));
+void hs_gs_tile(int handle, int x, int y, const uint8_t light[4]) __attribute__((weak));
 }
 bool g_hwFrame;          // this frame's images go to the GS
 uint32_t g_mapDraws;     // ground and wall tiles drawn this frame
@@ -141,17 +142,19 @@ bool hw_ground(D2TileLibraryEntryStrc* pTile, D2GfxLightExStrc* pLight, int x, i
         tex = hs_gs_texture_put(pTile, key2, g_tileRaster, 256, 128);
         if (tex < 0) return false;
     }
-    // The tile's corners in the light grid, as the Direct3D renderer's low quality takes them.
-    unsigned light = 255;
-    if (pLight) {  // D2GfxLightExStrc: 12 bytes packed, the intensity first
+    // The tile's four corners in its light table, as the software renderer reads it
+    // (D2gfx fpDrawGroundTile): entries of 12 bytes, the intensity first, eight to a row,
+    // the tile's 6x6 points starting at row 1, column 1. Top, right, bottom, left.
+    uint8_t light[4] = {0x80, 0x80, 0x80, 0x80};
+    if (pLight) {
+        static const int kCorner[4] = {1 + 1 * 8, 6 + 1 * 8, 6 + 6 * 8, 1 + 6 * 8};
         const uint8_t* l = (const uint8_t*)pLight;
-        light = ((unsigned)l[0] + l[5 * 12] + l[0x23 * 12] + l[0x1e * 12]) / 4;
+        for (int i = 0; i < 4; i++) light[i] = (uint8_t)(l[kCorner[i] * 12] >> 1);
     }
-    uint32_t c = light >> 1;  // 0x80 is the texture as it is
     x -= 0x50;
     if (panels == 1) x -= 640 / 4;
     if (panels == 2) x += 640 / 4;
-    hs_gs_quad(tex, x, y, 256, 128, 256, 128, 0, c | c << 8 | c << 16, 0x80);
+    hs_gs_tile(tex, x, y, light);
     return true;
 }
 BOOL __fastcall BeginScene(BOOL bClear, BYTE r, BYTE g, BYTE b) {
