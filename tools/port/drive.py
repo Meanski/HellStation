@@ -25,6 +25,7 @@ def send(*steps):
 def where(delay=5, timeout=300):  # act loads can take minutes
     n = log().count("where: player"); send(f"+{delay} where"); t = time.time()
     while log().count("where: player") <= n:
+        if "HellStation stopped" in log() or "HellStation CRASH" in log(): sys.exit("where: the game has stopped (see hs.log)")
         if time.time() - t > timeout: sys.exit("where: no answer (game stalled?)")
         time.sleep(1)
     time.sleep(1.5)

@@ -147,10 +147,27 @@ uint64_t g_l2HitTicks, g_l2HitBytes, g_l2StoreTicks;
 extern "C" { extern volatile int hs_sprite_main_thread, hs_sprite_main_depth; }  // sprite_frame_check.cpp
 // For comparing: a file named sprite-async beside the ELF (host: boots) leaves them in the background.
 extern "C" { int hs_keep_background_sprite_loads; }
+// The cache entry a decode is filling (pDecodeState->pCacheEntry, at +0x94), while the
+// decode's output is being allocated: sprites may be evicted to make room for it, and
+// this one has to be left alone (d2cmp.cpp, hs_sprite_make_room).
+extern "C" { void* volatile hs_sprite_decoding_entry; }
+namespace {
+struct DecodingEntry {
+    void* prev;
+    explicit DecodingEntry(const void* state) : prev(hs_sprite_decoding_entry) {
+        void* e = nullptr;
+        if (state) memcpy(&e, (const char*)state + 0x94, sizeof e);
+        hs_sprite_decoding_entry = e;
+    }
+    ~DecodingEntry() { hs_sprite_decoding_entry = prev; }
+};
+}  // namespace
+
 namespace D2CMP::SRC::Codec {
 HS_CODEC_CC void* CODEC_DecompressAllFrames(uint32_t* pdwCompressedData, D2PoolManagerStrc* pMemory, int32_t nReadSize,
                                             uint8_t* pCelHeader, D2CelDecodeStateStrc* pDecodeState, int32_t nStartFrame,
                                             int32_t nFrameCount, size_t* pnSize, char* szFileName) {
+    DecodingEntry decoding(pDecodeState);
     {
         // A decode off the drawing thread ends by charging the sprite cache and evicting
         // (SPRITECACHE_DecodeFrameByIndex -> SPRITECACHE_FreeMemory): counted, and whether
@@ -344,6 +361,9 @@ HS_CODEC_CC D2AsyncData_Line0x128* STRUCT_AllocAsyncData_Line0x128(D2PoolManager
         memcpy(&count, (char*)pCallback + 0x10, sizeof count);
         uint32_t key[8];
         if (celHeader && make_key(key, (int32_t)nReadSize, start, count, (char*)celHeader + 0xa0)) {
+            void* state = nullptr;  // the request's pDecodeState, at +8
+            memcpy(&state, (char*)pCallback + 0x08, sizeof state);
+            DecodingEntry decoding(state);
             HitCtx hit = {pMemory, nullptr, 0};
             uint32_t th = now();
             int got = hs_l2_fetch(key, alloc_like_decoder, &hit);
@@ -395,3 +415,7 @@ HS_CODEC_CC int ERRORMANAGER_FReadFile(D2MPQFileStrc* pFileHandle, void* pOutput
                                           dwReadFlags);
 }
 }  // namespace Fog::Source::SFile
+
+// How many sprite decodes so far: the sprite cache's cap watches the rate (d2cmp.cpp).
+extern "C" unsigned hs_dcc_decodes(void) { return g_decodes; }
+

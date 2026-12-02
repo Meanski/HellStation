@@ -106,6 +106,156 @@ extern "C" void hs_tile_cache_empty(void) {
 }
 
 extern "C" unsigned hs_tile_libraries_trim(int);
+
+// The sprite cache's cap grows while sprites are being decoded over and over and the
+// heap has room. A fight's working set (the player's and the mercenary's layers, a
+// pack's bodies in every direction and mode they are in) can pass the cap; then each
+// frame evicts blocks the next one draws, and frames took 665 ms in the Spider Forest
+// with 1.4-3.3 MB of heap free (PORTING_LOG, 2026-12-02). Checked every 48 frames:
+// kStormDecodes or more decodes in that time with the cache at its cap, and at least
+// kNeedFree free with a piece of kNeedPiece, raise the cap by kStep, up to kMostExtra
+// over what the game set. Never lowered here: a cap under what the cache holds stalls
+// the game's next sprite allocation. hs_sprite_cap_reset puts it back once an act
+// change has emptied the cache.
+extern uint8_t hs_D2CMP_GfxMemory[0x50];  // pMaxMemory at +4, nUsedMemory at +8
+extern "C" unsigned hs_dcc_decodes(void);
+namespace {
+uint32_t g_capBase;
+constexpr uint32_t kStep = 256u << 10, kMostExtra = 1280u << 10;
+constexpr size_t kNeedFree = 1536u << 10, kNeedPiece = 512u << 10;
+constexpr unsigned kStormDecodes = 24;
+void sprite_cap_grow(size_t freeBytes, size_t largest, unsigned frame) {
+    static unsigned s_lastFrame, s_lastDecodes;
+    if (frame - s_lastFrame < 48) return;
+    unsigned decodes = hs_dcc_decodes(), burst = decodes - s_lastDecodes;
+    s_lastFrame = frame;
+    s_lastDecodes = decodes;
+    uint32_t cap, used;
+    memcpy(&cap, hs_D2CMP_GfxMemory + 4, 4);
+    memcpy(&used, hs_D2CMP_GfxMemory + 8, 4);
+    if (!cap) return;
+    if (!g_capBase) g_capBase = cap;
+    if (burst < kStormDecodes || used + (192u << 10) < cap || cap >= g_capBase + kMostExtra) return;
+    if (freeBytes < kNeedFree || largest < kNeedPiece) return;
+    uint32_t next = cap + kStep;
+    memcpy(hs_D2CMP_GfxMemory + 4, &next, 4);
+    hs_log("sprite cache: %u decodes in 48 frames at the cap: cap %u -> %u KiB (heap %u KiB free, largest piece %u KiB)", burst,
+           (unsigned)(cap >> 10), (unsigned)(next >> 10), (unsigned)(freeBytes >> 10), (unsigned)(largest >> 10));
+}
+}  // namespace
+extern "C" void hs_sprite_cap_reset(void) {
+    uint32_t cap, used;
+    memcpy(&cap, hs_D2CMP_GfxMemory + 4, 4);
+    memcpy(&used, hs_D2CMP_GfxMemory + 8, 4);
+    if (!g_capBase || cap == g_capBase || used > g_capBase) return;
+    memcpy(hs_D2CMP_GfxMemory + 4, &g_capBase, 4);
+    hs_log("sprite cache: cap back to %u KiB (was %u)", (unsigned)(g_capBase >> 10), (unsigned)(cap >> 10));
+}
+
+// Room for a sprite block the sprite arena can't hold (fog_exact_alloc.cpp asks until
+// it fits): the cache's oldest entries go, three at a time, through the
+// game's own eviction. The entry being decoded is marked in use for the while, as
+// SPRITECACHE_FreeMemory marks it before it evicts, so it isn't picked. Returns how
+// many went; 0 off the main thread or with nothing left to evict.
+// Without this a sprite that didn't fit went to the heap, and with the heap cut up
+// the game halted with megabytes free (PORTING_LOG, 2026-12-02 and 12-03).
+extern "C" { extern void* volatile hs_sprite_decoding_entry; extern volatile int hs_sprite_main_thread; }
+struct D2GfxMemoryStrc;
+struct D2SpriteCacheEntryStrc;
+extern "C" __fastcall D2SpriteCacheEntryStrc* hs_d2cmp_EvictEntry(D2GfxMemoryStrc*, D2SpriteCacheEntryStrc*, uint32_t)
+    __asm__("_ZN5D2CMP3SRC11SpriteCache22SPRITECACHE_EvictEntryEP15D2GfxMemoryStrcP22D2SpriteCacheEntryStrcj");
+namespace {
+unsigned g_madeRoom, g_madeRoomCalls;
+unsigned evict_oldest(unsigned most) {
+    unsigned n = 0;
+    while (n < most && hs_d2cmp_EvictEntry((D2GfxMemoryStrc*)hs_D2CMP_GfxMemory, nullptr, 1)) n++;
+    return n;
+}
+}  // namespace
+namespace {
+// The cache's two queues (D2GfxMemoryStrc: pLruHead +0x14, pLruTail +0x18, and the
+// priority queue's at +0x1c and +0x20).
+void* gfx_ptr(size_t off) {
+    void* p;
+    memcpy(&p, hs_D2CMP_GfxMemory + off, sizeof p);
+    return p;
+}
+// Whether the entry the game's EvictEntry would pick next is free to go. With both
+// queues in use it takes the candidate off its queue before it looks at the in-use
+// mark, and a marked one is then in neither queue for good; so the pick is predicted
+// here (the older head of the two) and eviction stops when that one is marked.
+bool can_evict() {
+    void *h = gfx_ptr(0x14), *ph = gfx_ptr(0x1c);
+    void* pick = !ph ? h : !h ? ph : nullptr;
+    if (h && ph) {
+        uint32_t th, tp;
+        memcpy(&th, (char*)h + 0x10, 4);   // dwLastAccess
+        memcpy(&tp, (char*)ph + 0x10, 4);
+        pick = tp < th ? ph : h;
+    }
+    if (!pick) return false;
+    uint32_t flags;
+    memcpy(&flags, (char*)pick + 0x0c, 4);
+    return !(flags & 2);
+}
+struct InUse {  // an entry marked in use (D2SpriteCacheEntryStrc::dwFlags at +0x0c, bit 1) for a while
+    void* e;
+    uint32_t was;
+    explicit InUse(void* entry) : e(entry), was(0) {
+        if (!e) return;
+        memcpy(&was, (char*)e + 0x0c, 4);
+        uint32_t f = was | 2;
+        memcpy((char*)e + 0x0c, &f, 4);
+    }
+    ~InUse() {
+        if (!e) return;
+        uint32_t f;
+        memcpy(&f, (char*)e + 0x0c, 4);
+        f = (f & ~2u) | (was & 2u);
+        memcpy((char*)e + 0x0c, &f, 4);
+    }
+};
+}  // namespace
+extern "C" int hs_sprite_make_room(int line) {
+    if (!hs_sprite_main_thread || hs_sprite_main_thread != (int)hs_thread_id()) return 0;
+    // The entry being filled is left alone: the decode's own when this is a decode; for a
+    // sprite file read whole (SpriteCache.cpp lines 0x379 and 0x369, from
+    // SPRITECACHE_LoadDCCAndCache) the newest of the ordinary queue, where AllocEntry2
+    // has just put it. Other requests don't say which entry they are for: no eviction.
+    void* entry = hs_sprite_decoding_entry;
+    if (!entry && (line == 0x379 || line == 0x369)) entry = gfx_ptr(0x18);
+    if (!entry) return 0;
+    unsigned n = 0;
+    {
+        InUse mark(entry);
+        while (n < 3 && can_evict() && evict_oldest(1)) n++;
+    }
+    g_madeRoom += n;
+    if (n && (!(g_madeRoomCalls & g_madeRoomCalls++) || !(g_madeRoomCalls & 255)))
+        hs_log("sprite cache: no room in the arena for a decode: %u of the oldest sprites evicted so far, in %u goes", g_madeRoom,
+               g_madeRoomCalls);
+    return (int)n;
+}
+// Between frames, with the heap tight and the cap raised: the oldest sprites go until
+// the cache is back under what the game set, and the cap follows it down.
+namespace {
+void sprite_cap_shrink(size_t freeBytes) {
+    uint32_t cap, used;
+    memcpy(&cap, hs_D2CMP_GfxMemory + 4, 4);
+    memcpy(&used, hs_D2CMP_GfxMemory + 8, 4);
+    if (!g_capBase || cap <= g_capBase) return;
+    unsigned n = 0;
+    while (used > g_capBase && n < 96 && evict_oldest(1)) {
+        n++;
+        memcpy(&used, hs_D2CMP_GfxMemory + 8, 4);
+    }
+    uint32_t next = used > g_capBase ? used : g_capBase;
+    memcpy(hs_D2CMP_GfxMemory + 4, &next, 4);
+    hs_log("sprite cache: the heap is tight (%u KiB free): %u of the oldest sprites evicted, cap %u -> %u KiB", (unsigned)(freeBytes >> 10),
+           n, (unsigned)(cap >> 10), (unsigned)(next >> 10));
+}
+}  // namespace
+
 extern "C" void hs_tile_cache_give_way(void) {
     constexpr size_t kTightFree = 640u << 10;                               // trigger: less than this free
     constexpr int kFloor = 768 << 10, kStep = 384 << 10;                    // keep at least this; free this much a time
@@ -115,6 +265,7 @@ extern "C" void hs_tile_cache_give_way(void) {
     if (!c->pNodeBuffer) return;
     size_t freeBytes = 0, largest = 0;
     if (!hs_heap_room(&freeBytes, &largest)) return;
+    sprite_cap_grow(freeBytes, largest, s_frame);
     // How broken up the heap is, beside the frame report: what is free, and its largest piece.
     if (!(s_frame & 255)) hs_log("heap room: %u KiB free, largest piece %u KiB", (unsigned)(freeBytes >> 10), (unsigned)(largest >> 10));
     // By bytes free alone: tiles are 9 KiB blocks, and freeing them doesn't mend a heap
@@ -122,6 +273,7 @@ extern "C" void hs_tile_cache_give_way(void) {
     // every fourth frame with 1.2 MB free and held the cache at its floor).
     (void)largest;
     if (freeBytes >= kTightFree) return;
+    sprite_cap_shrink(freeBytes);
     // First the tile libraries no room uses (the client loads an act's whole set ahead;
     // a room that wants one later loads it again): at most once every 256 frames.
     static unsigned s_trimmed;

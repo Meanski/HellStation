@@ -144,6 +144,8 @@ set(HS_PORT_WRAPS
     "D2Client|Source/D2Client/Sound/SoundHdr.cpp|_ZN8D2Client5Sound8SoundHdr22SOUNDHDR_LoadSoundFileEiii"
     # Not a definition: Codec.cpp's calls to memset (overrides/dcc_clear.cpp).
     "D2CMP|Source/D2CMP/SRC/Codec.cpp|memset"
+    # A long warp of the player empties the caches as an act change does (overrides/act_change_flush.cpp).
+    "D2Client|Source/D2Client/UNIT/CUnit.cpp|_ZN8D2Client4UNIT5CUnit29CLIENT_TeleportUnitToPositionEP10D2UnitStrciii"
     # Which rooms hold tile libraries, so unused ones can go at an act change (overrides/tile_library_trim.cpp).
     "D2Common|Source/D2Common/Drlg/Drlg.cpp|_ZN8D2Common4Drlg23DRLGROOMEX_InitTileDataEP12D2RoomExStrc"
     "D2Common|Source/D2Common/Drlg/DrlgRoom.cpp|_ZN8D2Common4Drlg8DrlgRoom25DRLGROOMEX_FreeDrlgRoomExEP12D2RoomExStrc"

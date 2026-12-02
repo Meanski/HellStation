@@ -56,6 +56,8 @@ HS_FOG_CC void* hs_orig_AllocAndLoad(D2PoolManagerStrc*, char*, uint32_t*, char*
     HS_FOG_ORIG(_ZN6D2Hell25D2FILE_AllocAndLoadD2FileEP17D2PoolManagerStrcPcPjS2_i);
 }
 
+extern "C" int hs_sprite_make_room(int line) __attribute__((weak));  // d2cmp.cpp
+extern "C" int hs_heap_room(size_t* freeBytes, size_t* largest) __attribute__((weak));  // backend/ps2/memory.cpp
 // The file asking, while take() is in raw_alloc: for the heap's last resort (d2cmp.cpp).
 extern "C" { extern const char* volatile hs_fog_request_file; }
 
@@ -297,10 +299,29 @@ bool sprite_site(const char* file, int32_t line) {
     return false;
 }
 
+// The PS2 heap with room to spare for a block of n bytes: 1 MB free, and a piece that
+// holds the block with 256 KiB over. (A flat "1.5 MB free and a piece of 512 KiB" sent
+// Act 4's town into evicting Tyrael's 1.8 MB of files and the town's sprites in turn,
+// 70 MB of reads in 250 frames, with 1.7 MB free in pieces up to 455 KiB: room for
+// the small ones, which is all it takes to leave the big ones in the arena.)
+int32_t g_requestLine;  // the line of the request take() is serving
+bool heap_roomy(size_t n) {
+    size_t freeBytes = 0, largest = 0;
+    return &hs_heap_room && hs_heap_room(&freeBytes, &largest) && freeBytes >= (1024u << 10) && largest >= n + (256u << 10);
+}
 Hdr* raw_alloc(size_t n) {
     if (Arena* a = g_next) {
         g_next = nullptr;
-        if (Hdr* h = (Hdr*)arena_alloc(*a, sizeof(Hdr) + n)) {
+        Hdr* h = (Hdr*)arena_alloc(*a, sizeof(Hdr) + n);
+        // A decoded sprite the arena has no room for. With the heap roomy it goes there
+        // (the cache may hold more than the arena while there is memory to spare);
+        // otherwise the cache's oldest sprites make room for it here (d2cmp.cpp).
+        if (!h && a == &g_sprite && &hs_sprite_make_room && !heap_roomy(n))
+            for (int round = 0; round < 200 && !h; round++) {  // three sprites a round; a big file can need most of the arena
+                if (!hs_sprite_make_room(g_requestLine)) break;
+                h = (Hdr*)arena_alloc(*a, sizeof(Hdr) + n);
+            }
+        if (h) {
             memset(h + 1, 0, n);
             return h;
         }
@@ -348,6 +369,7 @@ void* take(D2PoolManagerStrc* m, size_t n, const char* file, int32_t line) {
     // taken, to keep them out of malloc's heap.
     if (((m && m->nPoolId) || (!m && sys().pManagers[0].nPoolId)) && !in_region(n)) return nullptr;
     if (!g_next && sprite_site(file, line)) g_next = &g_sprite;
+    g_requestLine = line;
     hs_fog_request_file = file;  // for the heap's last resort (d2cmp.cpp), should this fail
     Hdr* h = raw_alloc(n);
     hs_fog_request_file = nullptr;
@@ -639,3 +661,7 @@ HS_FOG_CC void* D2FILE_AllocAndLoadD2File(D2PoolManagerStrc* m, char* name, uint
 }  // namespace D2Hell
 
 extern "C" { const char* volatile hs_fog_request_file = nullptr; }
+
+// What the sprite arena holds now (the cache flush logs it: act_change_flush.cpp).
+extern "C" size_t hs_fog_sprite_arena_used(void) { return g_sprite.used; }
+
