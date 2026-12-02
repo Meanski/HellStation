@@ -60,3 +60,8 @@ reaches the hand-written wrapper, which calls the original.
 | `D2GFX_DrawSolidRectEx`, as called from `Source/D2Win/Src/D2WinFont.cpp` (a reference, not a definition) | D2Win | **Controller overlay**: the box behind every tooltip is drawn through here; `overrides/controller_overlay.cpp` notes the last one of the frame so an item's button prompts can be drawn as one more line of the game's own tooltip. | The prompts are drawn another way. |
 | (nothing replaced; `gaStatScreenButtons` globalized) | D2Client | **Controller**: the character panel's four `+` buttons are focus targets when there are stat points (`overrides/controller_panels.cpp`). | The controller reads the panel another way. |
 | (nothing replaced; `gSpriteCacheLru` globalized) | D2CMP | **PS2 memory budget**: the tile cache is emptied at an act change without freeing the tile libraries, and gives up its oldest tiles between frames when the PS2 heap has under 640 KiB free (`overrides/d2cmp.cpp`: `hs_tile_cache_empty`, `hs_tile_cache_give_way`). | The heap has room for a fixed tile cache. |
+
+## The renderer table
+
+`D2GFX_Initialize`'s reference to the GDI renderer's table is renamed to `hs_renderer_table` (`overrides/renderer_ps2.cpp`), the port's copy of it: the base of the PS2's hardware renderer, whose entries replace the software ones stage by stage (PORTING_LOG, 2026-12-02). `CLIENT_TeleportUnitToPosition` is wrapped to empty the caches on a long warp (`act_change_flush.cpp`).
+

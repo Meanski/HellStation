@@ -2225,3 +2225,81 @@ was never affected. The build now fails when a wrap changes nothing.**
   untested past the walk) walks in a straight line and Charsi is behind the camp's tents;
   Akara is out of `where`'s range from the stash. Trading is still not swept.
 
+## 2026-12-02 (last): sprites give way instead of the game halting; fights through all five acts in one session
+
+**In short: when a sprite has no room, the cache now gives up its oldest sprites instead of
+sending the new one to a cut-up heap, and the long route (fights in every act, Act 1 to
+Act 5 in one session) ran start to finish for the first time: no halt, no failed request.
+The cache also grows into spare heap during a fight (benchmark: 768 decodes for 1,280,
+128.5 s for about 140) and is emptied on waypoint and portal jumps as at an act change.
+Two scenes are still slow, because the cache is still too small for them.**
+
+- **Evict to fit** (`hs_sprite_make_room`, `overrides/d2cmp.cpp`, asked by the sprite
+  arena in `fog_exact_alloc.cpp`). A decoded sprite the arena can't hold used to go to
+  malloc; with the heap cut up that failed with megabytes free. Now the cache's oldest
+  entries go, three at a time, through the game's own `SPRITECACHE_EvictEntry`, until the
+  block fits. Evicting from outside the game's paths froze the game on 2026-11-20; what
+  makes it safe now: (1) sprite loads no longer finish on the I/O thread (2026-12-01),
+  (2) the entry being filled is marked in use for the while, as `SPRITECACHE_FreeMemory`
+  itself marks it (`pDecodeState->pCacheEntry` for a decode, the ordinary queue's newest
+  for a sprite file read whole, lines 0x379 and 0x369), and (3) the pick is predicted
+  first: with both queues in use `EvictEntry` unlinks its candidate before it looks at
+  the mark, and a marked one would then be in neither queue for good.
+- **The cache grows while the heap has room.** Every 48 frames: 24 or more decodes with
+  the cache at its cap, 1.5 MB free and a piece of 512 KiB, and the cap rises 256 KiB, to
+  1,280 KiB over the game's 2,560 at most. A block the arena can't hold may go to the heap
+  when the heap has 1 MB free and a piece 256 KiB larger than the block. Between frames
+  with under 640 KiB free the oldest sprites go until the cache is back at 2,560 KiB and
+  the cap follows. Benchmark (seeded Black Marsh fight): the cap reached 3,840 KiB; 768
+  decodes and 9.9 s of decoding against about 1,280 and 18.5 s; 128.5 s against 137-144 s;
+  frames 45.1 ms on average against 47.8.
+- **Growth alone made it worse**: the first try (cap growth, no eviction) halted in the
+  same benchmark, a 386 KiB sprite with 2.2 MB free in pieces under 243 KiB. More cache
+  in the heap is more fragmentation; the eviction is what makes the growth affordable.
+- **The caches are emptied on a long warp of the player** (a wrap on
+  `CLIENT_TeleportUnitToPosition`: 150 subtiles or more in one step, so a waypoint or a
+  portal, not the Sorceress's Teleport), with the act change's own flush, now
+  `hs_caches_flush`. Not within ten seconds of another flush: arriving in a new act is a
+  long warp too, and the second flush threw out Tyrael's files as they loaded.
+- **The long route** (`drive.py acts 4`, retail heap): Act 1 to Act 5, every town and a
+  field fight in each, 11,750 frames, 10 attacks, 5,360 sprites evicted to fit along the
+  way, no `heap: failure`, no last resort, no TLB miss. Four runs before it halted at
+  Act 4's Tyrael (an 825 KiB file) while the protection rules were being got right: first
+  "the newest eight entries stay" (nothing to evict just after a flush), then "every
+  queue keeps two" (a lone entry in the priority queue stopped all eviction).
+- **Still slow**: arriving in Act 4's town after the long session, 500 frames at 190-290
+  ms (Tyrael's 1.8 MB of files and the town's sprites don't both fit a 2.5 MB arena; one
+  earlier run read 70 MB from disc in 250 frames there before the heap-room rule was
+  loosened), and a window at 82 ms in Act 5's field. The cache is as large as main RAM
+  allows; the way out is the next entry's subject.
+- **Tools**: `drive.py` stops waiting the moment the log says the game has stopped.
+
+## 2026-12-02 (last, 2): a hardware renderer, stage 1: the port's own renderer table
+
+**In short: the owner's decision: draw through the GS, not in software. The game draws
+through one table of 55 functions and Blizzard's own Direct3D implementation of it is in the
+tree as a worked example, so this is a fifth renderer, not a rewrite. Stage 1 is in: the
+game now selects the port's table, which counts each kind of draw and passes it on. Nothing
+on screen changes.**
+
+- **Why**: the sprite and tile caches (2.5 + 2 MB) are what main RAM can't afford and what
+  fights thrash; ground tiles are 52% of a frame in software. The GS has 4 MB that holds
+  one uploaded frame today, and it draws 8-bit textures through a palette natively.
+- **The interface**: `D2RendererFunctionsStrc` (Source/D2gfx/D2GFX.h). `Source/D2Direct3D`
+  (5,800 lines and 1,600 of texture caches for floors, wall pieces and sprites) shows what
+  each entry becomes on hardware: blend modes, palettes, lighting by vertex colour.
+- **Stage 1** (`overrides/renderer_ps2.cpp`; `cmake/port.cmake` renames D2gfx's reference
+  to the GDI table to `hs_renderer_table`): a copy of the GDI table whose drawing entries
+  count and forward. Every 250 frames: `draws a frame: ...`.
+- **What a frame is made of** (PS2, Act 1 town, then a Black Marsh fight): 62-65 ground
+  tiles, 9-24 wall tiles, 3-14 shadow tiles, 48-79 images and 13-51 palette-shifted
+  images, 21-33 shadows, 37-144 lines (the automap), 3 rectangles; the menus 16-49
+  images and 67-193 shifted ones (text). By blend mode almost all are mode 5 (solid),
+  then mode 3 and mode 1; at most 8 different palette tables in one frame. So: about 250
+  textured quads a frame, and a handful of palettes live at once, both far inside what
+  the GS does.
+- **The stages**: 2, menus and UI images as GS textures; 3, ground tiles (the tile cache
+  moves to GS memory); 4, sprites, walls, shadows, the blend modes (the sprite cache
+  moves); 5, lights, the automap, cutscenes, then the RAM caches retired and measured.
+  The software path stays selectable throughout as fallback and reference image.
+

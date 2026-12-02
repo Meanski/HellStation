@@ -73,7 +73,7 @@ endfunction()
 # Redivivus/port/overrides/ wins at link; file-statics the override needs are
 # renamed and globalized. Format: module|symbol to weaken|old=new static, ...
 set(HS_PORT_OVERRIDES
-    "D2gfx|-|_ZN7D2DDraw8Renderer10DirectDraw23DirectDrawFunctionTableE=hs_dropped_ddraw,_ZN7D2Glide8Renderer5Glide18GlideFunctionTableE=hs_dropped_glide,_ZN10D2Direct3D8Renderer21Direct3DFunctionTableE=hs_dropped_d3d"
+    "D2gfx|-|_ZN7D2DDraw8Renderer10DirectDraw23DirectDrawFunctionTableE=hs_dropped_ddraw,_ZN7D2Glide8Renderer5Glide18GlideFunctionTableE=hs_dropped_glide,_ZN10D2Direct3D8Renderer21Direct3DFunctionTableE=hs_dropped_d3d,_ZN5D2Gdi8Renderer8Windowed21WindowedFunctionTableE=hs_renderer_table"
     "D2CMP|_ZN5D2CMP7Pallete20PALETTE_LoadFromFileEPci"
     # Variadic formatters that read va_list as an x86 stack pointer (overrides/varargs_format.cpp).
     "D2Client|_ZN8D2Client2UI3Inv9wsprintfAEPtS2_z"

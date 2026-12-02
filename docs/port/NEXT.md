@@ -8,6 +8,23 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-02 (end of day): the direction is a hardware renderer (the owner's decision).**
+Draw tiles and sprites as GS textures instead of in software, so drawing leaves the CPU and
+the tile and sprite caches leave main RAM for the GS's 4 MB. The game draws through one
+table (`D2RendererFunctionsStrc`); Blizzard's Direct3D renderer in `Source/D2Direct3D` is
+the worked example. Stage 1 is in (`overrides/renderer_ps2.cpp`: the port's own table,
+counting and forwarding; a frame is about 250 quads and at most 8 palettes). Next: stage 2,
+menus and UI images on the GS; then ground tiles, then sprites (PORTING_LOG, 2026-12-02,
+"a hardware renderer", has the stages). Before stage 3, budget GS memory on paper (frame
+buffers, power-of-two textures, palettes). Side jobs: a faster DCC decoder (13.6 ms a
+decode now; profile first), cold data out of RAM (string tables 1.2 MB, raw tables 2.1 MB).
+Parked, the owner undecided: fewer facings and no auras while the cache thrashes.
+
+**2026-12-02 (evening): fights through all five acts in one session.** A sprite with no
+room now evicts the cache's oldest instead of halting; the cache grows into spare heap in a
+fight and is emptied on waypoint and portal jumps. Still slow: Act 4's town after a long
+session (190-290 ms frames for a while) and dense packs.
+
 **2026-12-02: two heap-corruption faults fixed; town to town reaches Act 5.** Sprite
 loads asked for "in the background" finished on Storm's I/O thread and evicted sprites under
 the drawing thread (they now run on the asking thread), and the act change freed tile
