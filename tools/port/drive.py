@@ -4,6 +4,7 @@
   HSB=build-ps2-os tools/port/drive.py wp        # walk to the Act 1 town waypoint, take it to the Black Marsh
   HSB=build-ps2-os tools/port/drive.py hunt 20   # teleport to the nearest monsters and cast at them, 20 rounds
   HSB=build-ps2-os tools/port/drive.py hop 5      # town to town by waypoint, Act 1 to Act 5
+  HSB=build-ps2-os tools/port/drive.py field 3 10 # from Act 3's town (a save that starts there) to its field area, 10 rounds
   HSB=build-ps2-os tools/port/drive.py acts 3     # each act's town, then a field area with 3 rounds of
                                                   # fighting, by waypoint (needs Normal's waypoints)
 
@@ -111,6 +112,14 @@ if cmd == "hop":
         print("  " + "\n  ".join(l[:120] for l in mem()))
 elif cmd == "hunt":
     hunt(int(sys.argv[2]) if len(sys.argv) > 2 else 3)
+elif cmd == "field":
+    # From the town of act N (the save starts there): its list's second destination, then fight.
+    # The town's waypoint has to be in where's range of the start point: Act 1's is,
+    # Act 3's isn't (the docks are 120 tiles south of it).
+    act = int(sys.argv[2]); rounds = int(sys.argv[3]) if len(sys.argv) > 3 else 3
+    open_wp(TOWN_WP[act]); take_wp(act, 1); print(f"act {act} field: arrived")
+    print("  " + "\n  ".join(l[:120] for l in mem()))
+    hunt(rounds)
 elif cmd == "acts":
     # Each act's town, then its list's second destination (Cold Plains, Sewers
     # Level 2, Spider Forest, City of the Damned, Frigid Highlands): fight, walk

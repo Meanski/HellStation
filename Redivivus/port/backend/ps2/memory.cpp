@@ -256,6 +256,12 @@ void gap_report(Block* target, const char* why) {
 
 extern "C" void hs_mem_report_owners(void) __attribute__((weak));  // overrides/fog_exact_alloc.cpp
 extern "C" int hs_fog_owner(const void* payload, char* out, size_t n) __attribute__((weak));
+// Before a request fails: the game's caches that can give memory back at once
+// (overrides/d2cmp.cpp: tile libraries no room uses, cached tiles). Nonzero when
+// something was freed and the request is worth trying again; it frees nothing the
+// second time, so the retry ends.
+extern "C" int hs_heap_last_resort(size_t n) __attribute__((weak));
+bool last_resort(size_t n) { return hs_heap_last_resort && hs_heap_last_resort(n); }
 void out_of_memory(const char* who, size_t n) {
     // Every failure up to 20, then every 100th: a caller that retries shows up.
     static unsigned s_count;
@@ -494,6 +500,7 @@ void* heap_alloc(size_t n) {
         release_hold(n, true);
         return heap_alloc(n);
     }
+    if (last_resort(n)) return heap_alloc(n);
     out_of_memory("malloc", n);
     return nullptr;
 }
@@ -538,6 +545,7 @@ void* heap_memalign(size_t align, size_t n) {
         release_hold(n, true);
         return heap_memalign(align, n);
     }
+    if (last_resort(n)) return heap_memalign(align, n);
     out_of_memory("memalign", n);
     return nullptr;
 }

@@ -14,8 +14,12 @@ the drawing thread (they now run on the asking thread), and the act change freed
 libraries the game server still pointed into. It now frees only the libraries no room uses,
 client or server (`overrides/tile_library_trim.cpp`), and the low-memory valve does the same:
 town to town reaches Act 5 on the retail heap and the all-acts sanitizer sweep is clean.
-Still out of heap: Kurast to the Spider Forest after fights in Acts 1 and 2 (Act 3's town
-alone uses 24.5 of 24.8 MB). The morning's "Act 2 mercenary's sprites kept raw" was wrong:
+A request about to fail now frees unused libraries and cached tiles and tries again
+(the heap's last resort), which gets Kurast to the Spider Forest loading after fights in
+Acts 1 and 2; the fight there still halts, on fragmentation (2 MB free, no piece over
+112 KiB). Slow fight stretches are a decode storm: more sprite blocks on screen than the
+2.5 MB cache holds (PORTING_LOG, 2026-12-02, evening, with four ideas measured and dropped).
+The morning's "Act 2 mercenary's sprites kept raw" was wrong:
 those 1.8 MB are Tyrael's files in Act 4's town (PORTING_LOG, both 2026-12-02 entries).
 
 **2026-12-01: three console-only faults closed before it arrives.** The BIOS's file module is
@@ -82,8 +86,9 @@ timing only ranks changes, so **the console decides** what to optimise next.
 Open, in order:
 1. **Before the console arrives** (hardware.md, "To do before it arrives"): `run-ps2link.sh` is
    untested until then (a native `ps2client` is built and on PATH); widen the all-acts sweep (`ACTS=1 tools/port/sanitize-sweep.sh 3`) to the stash,
-   trading and other classes; **memory in Act 3**: Kurast to the Spider Forest runs the heap out after
-   fights in Acts 1 and 2 (PORTING_LOG, 2026-12-02, later);
+   trading and other classes; **a long session's memory**: the Act 3 fight after fights in
+   Acts 1 and 2 halts on a fragmented heap, and dense packs start a decode storm
+   (PORTING_LOG, 2026-12-02, evening: what was tried, and the cap-raising idea that wasn't);
    optionally a `mass:` (USB) data path.
 2. **On the console**: the first-boot checklist in hardware.md (CPU check, address errors,
    sound, speed, memory), then the controller by hand.

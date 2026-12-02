@@ -7,6 +7,7 @@
 #include "Redivivus/port/platform.h"
 
 #include <cstdio>
+#include <cstring>
 
 // D2CMP and D2Win each keep a 236 KiB item palette table (nine sets of 105
 // rows of 256 bytes) and fill it from the same eight files into the same sets,
@@ -136,3 +137,34 @@ extern "C" void hs_tile_cache_give_way(void) {
                "(%u times, %u KiB in all)", (unsigned)(freeBytes >> 10), (unsigned)(largest >> 10),
                (unsigned)((before - c->nBytesUsed) >> 10), (unsigned)(c->nBytesUsed >> 10), s_times, s_bytes >> 10);
 }
+
+// The heap's last resort (backend/ps2/memory.cpp calls this when a request is about
+// to fail): the tile libraries no room uses and every cached tile are freed, and the
+// request is tried again. A level load is where the heap runs out, and no frame ends
+// during one, so the valve above never gets its turn there. Only on the main thread
+// (another thread's request can land while the main thread is drawing a tile), and
+// not for the tile cache's own requests (it is in the middle of adding an entry).
+// A freed tile is decoded again when next drawn; a freed library is loaded again by
+// the room that wants it.
+extern "C" { extern const char* volatile hs_fog_request_file; extern volatile int hs_sprite_main_thread; }
+extern "C" int hs_heap_last_resort(size_t n) {
+    static bool s_in;
+    static unsigned s_times;
+    if (s_in || !hs_sprite_main_thread || hs_sprite_main_thread != (int)hs_thread_id()) return 0;
+    const char* file = hs_fog_request_file;
+    if (file && strstr(file, "LRUCache")) return 0;
+    s_in = true;
+    unsigned libs = hs_tile_libraries_trim(1);
+    D2LRUCacheStrc* c = &hs_D2CMP_gSpriteCacheLru;
+    int before = c->pNodeBuffer ? c->nBytesUsed : 0, guard = 0;
+    if (c->pNodeBuffer)
+        while (c->nCount > 0 && guard++ < 8192) D2CMP::SRC::LRUCache::LRUCACHE_FreeEntry(c, nullptr);
+    int tiles = c->pNodeBuffer ? before - c->nBytesUsed : 0;
+    s_in = false;
+    if (!libs && tiles <= 0) return 0;
+    if (s_times++ < 12 || s_times % 50 == 0)
+        hs_log("heap: a %u KiB request (%s) found no room: %u unused tile libraries and %d KiB of cached tiles freed, "
+               "trying again (%u times)", (unsigned)(n >> 10), file ? file : "not Fog's", libs, tiles >> 10, s_times);
+    return 1;
+}
+

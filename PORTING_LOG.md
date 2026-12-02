@@ -2095,3 +2095,53 @@ Act 2 mercenary. It is Tyrael's two files in Act 4's town, known since 2026-11-2
 - **ps2client** is built natively and on PATH; its `-t` is an idle timeout, so
   `run-ps2link.sh` times the run itself.
 
+## 2026-12-02 (evening): the heap's last resort; Act 3 after two acts of fights is fragmentation, not size
+
+**In short: a request about to fail on the main thread now frees the unused tile libraries
+and every cached tile and tries again. Kurast to the Spider Forest, which halted, now loads;
+the fight there after fights in Acts 1 and 2 still halts, with 2 MB free and no piece over
+112 KiB. Four ideas for the fragmentation were measured and dropped. The slow stretches in
+fights are a decode storm: more sprite blocks on screen than the cache holds.**
+
+- **The last resort** (`hs_heap_last_resort`, `overrides/d2cmp.cpp`, called by
+  `backend/ps2/memory.cpp` before `malloc` or `memalign` gives up): `hs_tile_libraries_trim`,
+  then `LRUCACHE_FreeEntry` until the tile cache is empty, then the request again. A level
+  load is where the heap runs out and no frame ends during one, so the between-frames valve
+  never ran there. Only on the main thread (another thread's request can land while the
+  main thread draws a tile) and never for the tile cache's own requests (`LRUCache.cpp`: it
+  is mid-insert). Seen working: `a 244 KiB request (.\SRC\Codec.cpp) found no room: 21
+  unused tile libraries and 2044 KiB of cached tiles freed`, and the run went on into the
+  Spider Forest; it also fired once in a Black Marsh benchmark fight, which finished.
+- **Where it stands** (`drive.py acts 4`, retail heap, two runs on the last-resort build):
+  Acts 1 and 2 with fights, Kurast, the waypoint to the Spider Forest, 3-4 attacks there,
+  then `malloc(224 KiB)` fails with 2,032 KiB free, largest piece 112 KiB (the other run:
+  231 KiB asked, 1,776 free, largest 163). The requests are decoded sprite directions
+  (117-244 KiB) that didn't fit the sprite arena. Town to town, Acts 1-5: arrived in all five on
+  this build, no halt, no last resort needed.
+- **Measured and dropped:**
+  - *Sprite arena, big blocks from the top, small from the bottom.* Fight benchmark 120.2
+    and 136.2 s with it, 141.7, 130.0 and 137.6 s without; blocks sent to the heap 131 and
+    117 with, 108, 102 and 98 without. No effect.
+  - *A 1,536 KiB arena for the tile cache* (cap 1,472). The reservation is paid even when
+    the cache is empty: heap in use after an act change 22.7 MB, not 21.0, and Kurast
+    halted with 967 KiB free.
+  - *Sprite cache cap 2,304 KiB under the 2,560 KiB arena* (the game allocates a decode,
+    then evicts, so at a full cache each new block goes to the heap). One run got through
+    the Act 3 fight and halted arriving in Act 4 (1,396 KiB free, largest 117); the next
+    hit the decode storm below; blocks sent to the heap weren't fewer (196 and 336).
+  - *Tyrael's two raw files outside the sprite arena.* The act change's held block was
+    1,132 KiB and they need 789 + 825: Act 4's town halted. They stay in the arena, which
+    the act change has just emptied.
+- **The decode storm.** In the Spider Forest a pack of Thorned Hulks (token TH: torso,
+  arms, head, each mode and direction its own block, 76 KiB a decode on average) with the
+  player and the mercenary needed more blocks than the cache holds: each frame evicted
+  blocks the next frame drew. 250 frames averaged 665 ms; the run's count passed 22,000
+  decodes at 38 ms each; the IOP copy cache answered 11,375 of 33,391. That run had the
+  2,304 KiB cap, but this morning's 661 ms stretch at 2,560 KiB is the same thing. Raising
+  the cap while it lasts is the idea not yet tried (never lowering it below what the cache
+  holds: that hangs the game's next sprite allocation).
+- **Tools.** `drive.py field N [rounds]`: from act N's town to its field area and fight,
+  for saves that start in a later act (Act 3's waypoint is out of range of the docks, so
+  not there yet). The PS2 test save moved to Act 3 when a run got that far and the game
+  saved; `hsroot/Diablo II/Save.start` (local) now holds the starting copy, as on Linux.
+

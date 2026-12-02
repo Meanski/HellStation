@@ -56,6 +56,9 @@ HS_FOG_CC void* hs_orig_AllocAndLoad(D2PoolManagerStrc*, char*, uint32_t*, char*
     HS_FOG_ORIG(_ZN6D2Hell25D2FILE_AllocAndLoadD2FileEP17D2PoolManagerStrcPcPjS2_i);
 }
 
+// The file asking, while take() is in raw_alloc: for the heap's last resort (d2cmp.cpp).
+extern "C" { extern const char* volatile hs_fog_request_file; }
+
 namespace {
 constexpr size_t kExactAbove = 256;  // Fog's 512-byte class and up
 constexpr size_t kRegionFrom = 64u << 10;  // and up: the region allocator (see raw_alloc)
@@ -345,7 +348,9 @@ void* take(D2PoolManagerStrc* m, size_t n, const char* file, int32_t line) {
     // taken, to keep them out of malloc's heap.
     if (((m && m->nPoolId) || (!m && sys().pManagers[0].nPoolId)) && !in_region(n)) return nullptr;
     if (!g_next && sprite_site(file, line)) g_next = &g_sprite;
+    hs_fog_request_file = file;  // for the heap's last resort (d2cmp.cpp), should this fail
     Hdr* h = raw_alloc(n);
+    hs_fog_request_file = nullptr;
     if (!h) return nullptr;  // let Fog try (and report) instead
     counted(h, n, site_of(file, line));
     link(h, list);
@@ -632,3 +637,5 @@ HS_FOG_CC void* D2FILE_AllocAndLoadD2File(D2PoolManagerStrc* m, char* name, uint
     return p;
 }
 }  // namespace D2Hell
+
+extern "C" { const char* volatile hs_fog_request_file = nullptr; }
