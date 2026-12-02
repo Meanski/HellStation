@@ -103,11 +103,12 @@ bool hw_image(D2GfxDataStrc* pData, int x, int y, int mode, BYTE* pPalette, uint
         if (tex < 0) return false;
     }
     // Draw modes as the Direct3D renderer maps them (SetDrawModeAndGetAlpha): 5 and 7
-    // solid, 3 additive, 0-2 a quarter, a half and three quarters. 4 (darken: the
-    // screen times the sprite) has no GS blend; a half-strength blend stands in.
-    int blend = mode == 3 ? 1 : 0;
-    int alpha = mode == 0 ? 0x20 : mode == 1 || mode == 4 ? 0x40 : mode == 2 ? 0x60 : 0x80;
-    hs_gs_quad(tex, x + ox, y + oy - th, tw, th, tw, th, blend, rgb, alpha);
+    // solid, 3 additive, 0-2 a quarter, a half and three quarters, 4 darken: the screen
+    // times the sprite, which the GS does by brightness (one factor for all three
+    // channels: the engraved text on the menu's buttons is drawn this way).
+    int blend = mode == 3 ? 1 : mode == 4 ? 2 : 0;
+    int alpha = mode == 0 ? 0x20 : mode == 1 ? 0x40 : mode == 2 ? 0x60 : 0x80;
+    hs_gs_quad(tex, x + ox, y + oy - th, tw, th, tw, th, blend, mode == 4 ? 0x808080 : rgb, alpha);
     return true;
 }
 uint32_t tint_of(int table) {  // a text colour: gpPaletteTable[0x45], three bytes an entry

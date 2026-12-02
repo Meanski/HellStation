@@ -214,8 +214,9 @@ struct HwTex {
 constexpr int kHwTexMax = 384;
 HwTex g_hwTex[kHwTexMax];
 int g_hwTexCount;
-uint32_t g_hwPoolBase, g_hwPoolEnd, g_hwClutVram;
+uint32_t g_hwPoolBase, g_hwPoolEnd, g_hwClutVram, g_hwLumaVram;
 u32* g_hwClut;
+u32* g_hwLuma;  // the same colours with brightness as alpha: the darken blend multiplies the screen by it
 unsigned g_hwUploads, g_hwEvictions, g_hwQuads;
 
 // What an 8-bit texture of tw x th takes in GS memory, and its buffer width. The GS
@@ -237,6 +238,8 @@ void hw_init() {
     if (g_hwPoolEnd) return;
     g_hwClut = (u32*)memalign(128, gsKit_texture_size_ee(16, 16, GS_PSM_CT32));
     g_hwClutVram = gsKit_vram_alloc(g_gs, gsKit_texture_size(16, 16, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
+    g_hwLuma = (u32*)memalign(128, gsKit_texture_size_ee(16, 16, GS_PSM_CT32));
+    g_hwLumaVram = gsKit_vram_alloc(g_gs, gsKit_texture_size(16, 16, GS_PSM_CT32), GSKIT_ALLOC_USERBUFFER);
     g_hwPoolBase = g_gs->CurrentPointer;
     g_hwPoolEnd = 4u << 20;
     hs_log("GS: %u KiB of GS memory for textures", (unsigned)((g_hwPoolEnd - g_hwPoolBase) >> 10));
@@ -266,7 +269,14 @@ void hw_begin_frame() {
     for (unsigned i = 0; i < 256; i++) {
         uint32_t c = g_palette[i];
         g_hwClut[clut_slot(i)] = ((c >> 16) & 0xFF) | (c & 0xFF00) | ((c & 0xFF) << 16) | (i ? 0x80u << 24 : 0);
+        // Brightness as alpha, 0x80 for white. The transparent colour gets 0x80 too: the
+        // screen times one is the screen (the alpha test isn't what keeps index 0 off the
+        // screen in the other modes either: its alpha of 0 blends to nothing).
+        uint32_t luma = (((c >> 16) & 0xFF) * 77 + ((c >> 8) & 0xFF) * 150 + (c & 0xFF) * 29) >> 9;
+        g_hwLuma[clut_slot(i)] = (g_hwClut[clut_slot(i)] & 0xFFFFFF) | (i ? luma : 0x80u) << 24;
     }
+    SyncDCache(g_hwLuma, (u8*)g_hwLuma + 1024);
+    gsKit_texture_send(g_hwLuma, 16, 16, g_hwLumaVram, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
     SyncDCache(g_hwClut, (u8*)g_hwClut + 1024);
     gsKit_texture_send(g_hwClut, 16, 16, g_hwClutVram, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
     gsKit_clear(g_gs, GS_SETREG_RGBAQ(0, 0, 0, 0x80, 0));
@@ -317,7 +327,7 @@ int hs_gs_texture_put(const void* key, uint32_t key2, const uint8_t* pixels, int
     return (int)(at >> 8);
 }
 // A textured quad in the game's 640x480 coordinates. blend: 0 the texture's own alpha
-// times `alpha` (0x80 opaque), 1 additive. rgb: 0x80 a channel leaves the texture as is.
+// times `alpha` (0x80 opaque), 1 additive, 2 darken (the screen times the texture's brightness). rgb: 0x80 a channel leaves the texture as is.
 void hs_gs_quad(int handle, int x, int y, int w, int h, int tw, int th, int blend, uint32_t rgb, int alpha) {
     if (!g_gs || handle < 0) return;
     hw_begin_frame();
@@ -334,13 +344,15 @@ void hs_gs_quad(int handle, int x, int y, int w, int h, int tw, int th, int blen
     hw_footprint(tw, th, &tbw);
     t.TBW = tbw;
     t.Vram = vram;
-    t.VramClut = g_hwClutVram;
+    t.VramClut = blend == 2 ? g_hwLumaVram : g_hwClutVram;
     t.Filter = GS_FILTER_NEAREST;
     static int s_blend = -1;
     if (blend != s_blend || g_hwQuads == 0) {
         s_blend = blend;
         g_gs->PrimAlphaEnable = GS_SETTING_ON;
-        gsKit_set_primalpha(g_gs, blend == 1 ? GS_SETREG_ALPHA(0, 2, 0, 1, 0) : GS_SETREG_ALPHA(0, 1, 0, 1, 0), 0);
+        // 0: (Cs - Cd) * As + Cd. 1: Cs * As + Cd. 2, darken: Cd * As, the screen times the sprite's brightness.
+        gsKit_set_primalpha(g_gs, blend == 1 ? GS_SETREG_ALPHA(0, 2, 0, 1, 0) : blend == 2 ? GS_SETREG_ALPHA(1, 2, 0, 2, 0)
+                                                                                           : GS_SETREG_ALPHA(0, 1, 0, 1, 0), 0);
         gsKit_set_test(g_gs, GS_ATEST_ON);
     }
     float sx = (float)g_gs->Width / (float)(g_frameW ? g_frameW : 640), sy = (float)g_gs->Height / (float)(g_frameH ? g_frameH : 480);

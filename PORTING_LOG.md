@@ -2320,7 +2320,7 @@ small yet and the menu re-uploads four textures a frame.**
 - **Game side** (`overrides/renderer_ps2.cpp`): `DrawImage` and `DrawShiftedImage` as the
   Direct3D renderer does them: the frame rasterised by `CELCMP_DrawCelFrame` into a
   power-of-two buffer, the quad at x + offsetX, y + offsetY - height; blend modes 5/7
-  solid, 3 additive, 0-2 by vertex alpha, 4 (darken) a half blend for now; text colour a
+  solid, 3 additive, 0-2 by vertex alpha, 4 darken (below); text colour a
   vertex tint from palette table 0x45.
 - **Learned the hard way**: an 8-bit texture's footprint isn't w*h. The GS keeps 8-bit
   texels in 128x64 pages of Z-ordered 16x16 blocks, so a 32x256 strip takes four pages and
@@ -2328,6 +2328,12 @@ small yet and the menu re-uploads four textures a frame.**
   the software frame's texture has to stay 1024 tall without the switch. A weak reference
   to a variable in the backend read as null from the overrides; a function works.
   `SetPaletteTable`'s array is copied at the call, not kept.
+- **The owner's "cursed"**: the buttons' lettering was a grey smudge. It is drawn in mode
+  4, darken (the screen times the sprite), which the first cut stood in for with a half
+  blend. Now a second CLUT carries each colour's brightness as its alpha and the blend is
+  Cd * As; the transparent colour's alpha there is 0x80 (times one), since index 0 is kept
+  off the screen by its alpha in the blend, not by the alpha test (a first try with 0
+  drew black boxes).
 - **Open before stage 2 is done**: 996 uploads in 250 frames (the background alone is
   twelve pieces, about 600 KiB with power-of-two padding, and the logo animates): pack
   small images and glyphs into atlas pages, and take the frame buffers to 16 bits or the
