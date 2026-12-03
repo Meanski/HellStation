@@ -135,6 +135,28 @@ DWORD play_cursor(Buffer* b) {
     return (DWORD)((b->origin + bytes) % b->size);
 }
 
+// How much of a write to pass on. A short sound is loaded by one write of the whole
+// buffer from 0 before it plays (SOUNDSMP_WriteToBuffer: the PCM, then silence to the
+// end), and converting all of it was 17-40 ms on the game's thread at each first
+// play (PORTING_LOG, 2026-12-04). The game stops the sound within 50 ms of its end
+// (its sound thread's poll) and clears the buffer behind the play position itself,
+// so only kTail frames of the silence go through, as hs_audio_store_put does for a
+// replay. Any other write passes whole.
+DWORD quiet_tail_cut(Buffer* b, const void* data, DWORD bytes) {
+    constexpr DWORD kTail = 16384;  // frames: 0.74 s at 22,050 Hz
+    if (b->playing || b->lockedAt != 0 || bytes != b->size || b->bits != 16) return bytes;
+    const DWORD fb = frame_bytes(b), frames = bytes / fb;
+    const int16_t* s = (const int16_t*)data;
+    DWORD last = frames;  // one past the last frame with sound in it
+    while (last && !(s[(last - 1) * b->channels] | s[(last - 1) * b->channels + b->channels - 1])) last--;
+    if (last + kTail >= frames) return bytes;
+    static unsigned s_cuts;
+    if (++s_cuts <= 4 || !(s_cuts % 500))
+        hs_log("dsound: a %u-frame load into a %u-frame buffer passed on with %u frames of its silence (%u times)",
+               (unsigned)last, (unsigned)frames, (unsigned)kTail, s_cuts);
+    return (last + kTail) * fb;
+}
+
 // Converts written ring bytes to 16-bit frames and appends them.
 void append(Buffer* b, const void* data, DWORD bytes) {
     if (b->voice < 0 || !bytes) return;
@@ -248,7 +270,7 @@ HRESULT WINAPI B_Unlock(Buffer* b, void* p1, DWORD n1, void*, DWORD) {
         if (!b->loop) {
             if (b->lockedAt != b->expect && !b->fresh) restart(b, b->lockedAt);
             if (b->fresh) b->origin = b->lockedAt;
-            append(b, p1, n1);
+            append(b, p1, quiet_tail_cut(b, p1, n1));
         }
         b->fresh = false;
         b->expect = (b->lockedAt + n1) % b->size;

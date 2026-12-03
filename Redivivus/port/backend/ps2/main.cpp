@@ -337,9 +337,13 @@ int main(int argc, char** argv) {
         int fd = open("host:sprite-async", O_RDONLY);
         if (fd >= 0) { close(fd); hs_keep_background_sprite_loads = 1; hs_log("test: background sprite loads kept (sprite-async)"); }
     }
-    {  // the hardware renderer, while it is being built (overrides/renderer_ps2.cpp)
-        int fd = open("host:gs-renderer", O_RDONLY);
-        if (fd >= 0) { close(fd); hs_gs_renderer = 1; hs_log("test: drawing on the GS where the renderer can (gs-renderer)"); }
+    {  // the hardware renderer (overrides/renderer_ps2.cpp): the ground on the GS by default
+        // since 2026-12-04 (the benchmark fight 96-97 s for 111.5); a file "sw-renderer"
+        // beside the ELF draws everything in software as before
+        hs_gs_renderer = 1;
+        int fd = open("host:sw-renderer", O_RDONLY);
+        if (fd >= 0) { close(fd); hs_gs_renderer = 0; hs_log("test: everything drawn in software (sw-renderer)"); }
+        else hs_log("renderer: the ground drawn on the GS (a file sw-renderer turns it off)");
         fd = open("host:gs-menus", O_RDONLY);
         if (fd >= 0) { close(fd); hs_gs_renderer = hs_gs_menus = 1; hs_log("test: the menus drawn on the GS too (gs-menus)"); }
     }

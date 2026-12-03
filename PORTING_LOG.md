@@ -2797,3 +2797,35 @@ worst window 68 ms a frame.
   57 decodes of 40 ms and up in the route; the arena is full throughout (largest free
   piece 57 KiB in 160 spans).
 
+## 2026-12-04 (night): the ground on the GS by default; a fight is 13% faster
+
+In short: the seeded benchmark fight takes 96-97 s for 111.5 by drawing the ground on the GS
+by default (it was behind a test switch since 2026-12-03), and a sound's first play costs
+about half what it did.
+
+- **A profile of an Act 5 fight** (`build-ps2-osprof`, Frigid Highlands, eight attacks): of
+  the hottest samples, `D2GFX_DrawTileAdvanced` 29%, `D2GFX_DrawTileSimple` 20%, the two
+  ground-tile lighting helpers 10%, `GetIntensityFlagsForTile` 4%: drawing the floor,
+  about 63%. Both tile routines are called only from the ground helpers, which the GS
+  ground renderer replaces (`overrides/renderer_ps2.cpp`, `hw_ground`). Sprites and
+  decoding are small since this morning.
+- **Measured** (seeded benchmark, two runs): software 111.5 and 111.4 s, GS ground 95.9 and
+  97.3 s; frames of 80 ms and up in the fight 51 -> 32-39; quiet windows run at 24-31 ms a
+  frame (the game draws faster than its 25 a second when it can). The five-act fighting
+  route (nine arrivals, 20 attacks): no halt, no heap failure, no TLB miss in
+  `pcsx2.log`, no sound underrun; 687 s in frames for 732 in software, Act 5's fight
+  windows 41-55 ms for 57-68 (different monsters each run: a rough comparison).
+- **Now the default** (`backend/ps2/main.cpp`): a file `sw-renderer` beside the ELF draws
+  everything in software; `gs-renderer` is gone. Menus are still drawn in software, as
+  the owner chose (2026-12-02), but with the GS on the screen buffers are 16-bit and
+  dithered (they were 24-bit): menus and HUD come out with colours rounded to 32 levels
+  a channel. **For the owner to look at.** Not yet run on a console.
+- **A sound's first play** (`win32/dsound.cpp`, `quiet_tail_cut`): a short sound is loaded
+  by one write of its whole buffer (the PCM, then silence), and all of it was converted
+  for the SPU2 on the game's thread: 20 ms a load. Only 16,384 frames of the silence go
+  through now, as a replay from SPU2 memory already did. 11 ms a load on average; no
+  underrun. **For the owner to listen to.**
+- **What is left in a fight's long frames** (Act 5, both renderers): about half the game's
+  own work, a third waiting for the I/O thread to unpack sprite files the main thread
+  asked for (`SFileReadFileEx2`), the rest decoding. Next profile with the GS on.
+

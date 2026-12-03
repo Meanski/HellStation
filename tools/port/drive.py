@@ -129,7 +129,7 @@ elif cmd == "field":
     act = int(sys.argv[2]); rounds = int(sys.argv[3]) if len(sys.argv) > 3 else 3
     open_wp(TOWN_WP[act]); take_wp(act, 1); print(f"act {act} field: arrived")
     print("  " + "\n  ".join(l[:120] for l in mem()))
-    hunt(rounds)
+    hunt(rounds, attacks=rounds)
 elif cmd == "acts":
     # Each act's town, then its list's second destination (Cold Plains, Sewers
     # Level 2, Spider Forest, City of the Damned, Frigid Highlands): fight, walk

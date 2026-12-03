@@ -17,7 +17,7 @@ counting and forwarding; a frame is about 250 quads and at most 8 palettes). Sta
 begun: with a file `gs-menus` beside the ELF the main menu is drawn by the GS. The owner
 looked and found it worse than the software menu (no controller icons, text harder to
 read), so menus stay on the software renderer and the work goes to the map. Stage 3 works
-behind `gs-renderer`: the ground is GS quads under the software frame, about 6 ms of a 40 ms
+now the default (was behind `gs-renderer`): the ground is GS quads under the software frame, about 6 ms of a 40 ms
 town frame given back (PORTING_LOG, 2026-12-03). Next: blended sprites and shadows on the
 GS (they blend against nothing now: black halos), the light grid, tiles' RAM copies freed; then ground tiles, then sprites (PORTING_LOG, 2026-12-02,
 "a hardware renderer", has the stages). Before stage 3, budget GS memory on paper (frame
@@ -44,7 +44,9 @@ for every frame of 80 ms and up saying what was in it (`long frame`), and names 
 of 40 ms and up (`slow decode`): use those, not averages, for smoothness. The five-act
 route (`drive.py acts N`) now lands N attacks in every act's field; with that it found
 a heap-in-pieces halt in Act 4 and a 760 ms-a-frame stall in Act 3, both fixed
-(PORTING_LOG, 2026-12-04, evening). Fights in Acts 3-5 are 45-68 ms a frame: next.
+(PORTING_LOG, 2026-12-04, evening). **The ground is drawn on the GS by default**
+(a file `sw-renderer` turns it off): the benchmark fight is 96-97 s for 111.5 (PORTING_LOG,
+2026-12-04, night). Next: profile a fight with the GS on; then walls and sprites on the GS.
 Parked, the owner undecided: fewer facings and no auras while the cache thrashes.
 
 **2026-12-02 (evening): fights through all five acts in one session.** A sprite with no
