@@ -2759,3 +2759,41 @@ instead of 16 KiB lumps every 250 ms. The fight's time is unchanged (111.5 s).
   all (more, smaller SPU2 writes). No "plays past what was written" (no underrun).
   **Not yet heard by the owner** with this change in.
 
+## 2026-12-04 (evening): the five-act route made to fight; a halt and a stall it found
+
+In short: with the driver landing four attacks in every act's field, the route first
+halted in Act 4 (heap in pieces) and stalled at 760 ms a frame in Act 3 (cancelled reads
+waiting on an idle thread); with both fixed it runs all five acts, 20 attacks, no halt,
+worst window 68 ms a frame.
+
+- **The driver** (`tools/port/drive.py`, `hunt(rounds, attacks=)`): the acts route gave each
+  field two rounds and spent them teleporting toward monsters (0-2 attacks a run; the
+  owner noticed). It now goes on until the asked number of attacks have landed, looking
+  further when no monster is near.
+- **The halt, Act 4's field, second attack**: `memalign(512 KiB)` failed with 1,662 KiB
+  free, the largest piece 56 KiB. A sprite block the arena has no room for went to the
+  heap when the heap had 1 MB free and a piece 256 KiB larger than the block. That rule
+  was written for blocks of 100-400 KiB; with one direction a block (10-100 KiB, this
+  morning) nearly every block passed: 1,953 went to the heap in the session and left it
+  in pieces. Now it takes 1.5 MB free and a piece left over of 768 KiB (`heap_spare`,
+  `overrides/fog_exact_alloc.cpp`): 659 in the same route. And the heap's last resort,
+  once it has no tiles or libraries left to free, evicts every sprite not in use
+  (`hs_heap_last_resort`, `overrides/d2cmp.cpp`); it wasn't needed in the rerun.
+- **The stall, Act 3's field**: 250 frames at 731 ms each, no decodes in them, "waits
+  670 ms (24-28)" in each. All from one site: `ASYNCDATA_Free`, which for a read that
+  hasn't finished cancels it and waits without limit for the I/O thread's answer. The
+  I/O thread answers at the top of its loop and nothing wakes it for a cancel, so each
+  wait lasted until its idle wait ran out: about 27-51 ms with today's 40 ms, and up to
+  250 ms on every build before today. The sprite cache frees unfinished reads when it
+  evicts a sprite file still loading (the files read whole, line 0x379, are true
+  background reads). Fog's `AsyncData.cpp` calls to `WaitForSingleObject` now come through
+  the same wrap as Storm's, and an unlimited wait sets the I/O thread's event first
+  (`overrides/storm_stream_pace.cpp`). Waits of over 64 ms in the whole rerun: 46.
+- **The rerun**: nine arrivals, four attacks in each act's field, no halt, no heap
+  failure. Frame windows by act's fight: Act 1 40-41 ms, Act 2 41 ms, Act 3 45-56 ms
+  (83-89 frames of 250 over 50 ms), Act 4 46-55 ms, Act 5 57-68 ms (110-120 over 50 ms).
+  The first run of the same route: 229 and 731 ms windows in Act 3, then the halt.
+- **Left**: Acts 3-5 fights run at 15-20 frames a second with half the frames long.
+  57 decodes of 40 ms and up in the route; the arena is full throughout (largest free
+  piece 57 KiB in 160 spans).
+

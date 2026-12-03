@@ -370,7 +370,22 @@ extern "C" int hs_heap_last_resort(size_t n) {
     if (c->pNodeBuffer)
         while (c->nCount > keep && guard++ < 8192) D2CMP::SRC::LRUCache::LRUCACHE_FreeEntry(c, nullptr);
     int tiles = c->pNodeBuffer ? before - c->nBytesUsed : 0;
+    // Then, with nothing of those left to free, the sprite cache: every sprite that
+    // isn't in use. Sprite blocks that overflow the arena live in this heap, and in
+    // pieces small enough to leave no room between them (Act 4's field after fights
+    // in three acts: a 512 KiB request failed with 1.6 MB free, the largest piece
+    // 56 KiB; PORTING_LOG, 2026-12-04). They are decoded again when next drawn.
+    unsigned sprites = 0;
+    if (!libs && tiles <= 0) {
+        InUse mark(hs_sprite_decoding_entry);
+        while (sprites < 4096 && can_evict() && evict_oldest(1)) sprites++;
+        static unsigned s_sprites;
+        if (sprites && (s_sprites++ < 12 || s_sprites % 50 == 0))
+            hs_log("heap: a %u KiB request (%s) found no room: %u sprites evicted, trying again (%u times)", (unsigned)(n >> 10),
+                   file ? file : "not Fog's", sprites, s_sprites);
+    }
     s_in = false;
+    if (sprites) return 1;
     if (!libs && tiles <= 0) return 0;
     if (s_times++ < 12 || s_times % 50 == 0)
         hs_log("heap: a %u KiB request (%s) found no room: %u unused tile libraries and %d KiB of cached tiles freed, "

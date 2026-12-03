@@ -42,7 +42,9 @@ a faster decoder still helps what is left. **One direction of a sprite a block**
 benchmark fight is 108-110 s for 116 (PORTING_LOG, 2026-12-04). `hs.log` now has a line
 for every frame of 80 ms and up saying what was in it (`long frame`), and names decodes
 of 40 ms and up (`slow decode`): use those, not averages, for smoothness. The five-act
-route (`drive.py acts`) barely fights; the benchmark does.
+route (`drive.py acts N`) now lands N attacks in every act's field; with that it found
+a heap-in-pieces halt in Act 4 and a 760 ms-a-frame stall in Act 3, both fixed
+(PORTING_LOG, 2026-12-04, evening). Fights in Acts 3-5 are 45-68 ms a frame: next.
 Parked, the owner undecided: fewer facings and no auras while the cache thrashes.
 
 **2026-12-02 (evening): fights through all five acts in one session.** A sprite with no

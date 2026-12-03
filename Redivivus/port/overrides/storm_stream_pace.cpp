@@ -13,7 +13,7 @@
 // then tops up 3.5 KiB of music, some 2 ms, and every frame pays that instead of
 // one frame in ten paying all of it.
 // A reference wrap (cmake/port.cmake): SFile.cpp's calls to WaitForSingleObject come
-// here; only the I/O thread's 250 ms wait is changed.
+// here; of those only the I/O thread's 250 ms wait is changed.
 #include <windows.h>
 #include <cstdint>
 
@@ -43,7 +43,18 @@ extern "C" void hs_storm_stream_pace(void) {
     }
 }
 
+// A second caller comes here too: Fog's AsyncData.cpp (the same reference wrap).
+// ASYNCDATA_Free, given a read that hasn't finished, cancels it and waits without
+// limit for the I/O thread to say so; the I/O thread says so at the top of its
+// loop, and nothing wakes it for a cancel, so the wait lasted until its idle wait
+// ran out (up to 250 ms; 40 with the above). The sprite cache frees unfinished
+// reads whenever it evicts a sprite still loading: two dozen in a frame was 760 ms
+// a frame in Act 3's field (PORTING_LOG, 2026-12-04). An unlimited wait now wakes
+// the I/O thread first.
+extern HANDLE hs_Storm_ioEvent __asm__("hs_Storm_ghAsyncIOEvent");  // SFile.cpp's static, globalized by rename
+
 extern "C" DWORD WINAPI hs_orig_WaitForSingleObject(HANDLE h, DWORD timeout) {
     if (timeout == 0xfa && gnSSystemWaveBufferSize == 0x1000) timeout = 40;
+    if (timeout == INFINITE && hs_Storm_ioEvent && h != hs_Storm_ioEvent) SetEvent(hs_Storm_ioEvent);
     return WaitForSingleObject(h, timeout);
 }

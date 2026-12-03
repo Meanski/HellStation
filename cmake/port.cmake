@@ -90,7 +90,7 @@ set(HS_PORT_OVERRIDES
     "Storm|-|_ZN5Storm6Source4SMemL29SMemCalculateAllocationLayoutEjPiS2_S2_S2_=hs_Storm_SMemCalculateAllocationLayout,_ZL11DebugMemory=hs_Storm_DebugMemory,_ZL13ProtectMemory=hs_Storm_ProtectMemory"
     "D2CMP|_ZN5D2CMP3SRC8LRUCache15LRUCACHE_UnlinkEP18D2LRUCacheNodeStrcP14D2LRUCacheStrc|_ZN5D2CMP3SRC8LRUCacheL18LRUCACHE_PopOldestEP14D2LRUCacheStrc=hs_D2CMP_LRUCACHE_PopOldest"
     "Storm|-|_ZN5Storm6Source5SFileL21SFILE_SearchHashTableEP13D2ArchiveStrcscPc=hs_Storm_SFILE_SearchHashTable,_ZN5Storm6Source5SFileL10SFILE_HashEiPc=hs_Storm_SFILE_Hash"
-    "Storm|-|_ZN5Storm6Source5SFileL26SFILE_HandleAsyncReadErrorEP18D2StormAsyncOpStrc=hs_Storm_HandleAsyncReadError,_ZL26lpCriticalSection_00779068=hs_Storm_StreamCs"
+    "Storm|-|_ZN5Storm6Source5SFileL26SFILE_HandleAsyncReadErrorEP18D2StormAsyncOpStrc=hs_Storm_HandleAsyncReadError,_ZL26lpCriticalSection_00779068=hs_Storm_StreamCs,_ZL14ghAsyncIOEvent=hs_Storm_ghAsyncIOEvent"
     "D2Sound|-|_ZL22gpWavFileCacheListHead=hs_D2Sound_gpWavFileCacheListHead,_ZL21gpaSoundEffectBuffers=hs_D2Sound_gpaSoundEffectBuffers"
     "D2Launch|-|_ZL27gaCharSelScreenSlotControls=hs_D2Launch_gaCharSelScreenSlotControls,_ZL25g_nCharSelNavigationIndex=hs_D2Launch_g_nCharSelNavigationIndex,_ZL24gnCharSelScreenSlotCount=hs_D2Launch_gnCharSelScreenSlotCount"
     "D2Client|-|_ZL21pSpellsClassSkilltree=hs_D2Client_pSpellsClassSkilltree,_ZL18gpInvMercBodyImage=hs_D2Client_gpInvMercBodyImage,_ZL25WaypointWayGateBackGround=hs_D2Client_WaypointWayGateBackGround"
@@ -147,6 +147,7 @@ set(HS_PORT_WRAPS
     "D2Client|Source/D2Client/Sound/SoundHdr.cpp|_ZN8D2Client5Sound8SoundHdr22SOUNDHDR_LoadSoundFileEiii"
     # Not a definition: SFile.cpp's calls to WaitForSingleObject (overrides/storm_stream_pace.cpp).
     "Storm|3rdparty/Storm/Source/SFile.cpp|WaitForSingleObject"
+    "Fog|Source/Fog/Src/AsyncData.cpp|WaitForSingleObject"
     # Not a definition: Codec.cpp's calls to memset (overrides/dcc_clear.cpp).
     "D2CMP|Source/D2CMP/SRC/Codec.cpp|memset"
     # No sprite preloading on a small-RAM target (overrides/sprite_precache_off.cpp).

@@ -313,9 +313,17 @@ bool sprite_site(const char* file, int32_t line) {
 // 70 MB of reads in 250 frames, with 1.7 MB free in pieces up to 455 KiB: room for
 // the small ones, which is all it takes to leave the big ones in the arena.)
 int32_t g_requestLine;  // the line of the request take() is serving
-bool heap_roomy(size_t n) {
+[[maybe_unused]] bool heap_roomy(size_t n) {  // the rule before one direction a block; heap_spare replaced it
     size_t freeBytes = 0, largest = 0;
     return &hs_heap_room && hs_heap_room(&freeBytes, &largest) && freeBytes >= (1024u << 10) && largest >= n + (256u << 10);
+}
+// For a sprite block that overflows the arena, more is asked: 1.5 MB free and a piece
+// left over of 768 KiB. Since a block is one direction (10-100 KiB, not 100-400), the
+// rule above let nearly every one through: 1,953 in a session, scattered through the
+// heap until a 512 KiB pool block had nowhere to go (PORTING_LOG, 2026-12-04).
+bool heap_spare(size_t n) {
+    size_t freeBytes = 0, largest = 0;
+    return &hs_heap_room && hs_heap_room(&freeBytes, &largest) && freeBytes >= (1536u << 10) && largest >= n + (768u << 10);
 }
 // The sprite arena's blocks in use, by address, each with the sprite cache entry it
 // belongs to when that is known (d2cmp.cpp says, at the allocation). With it, room
@@ -426,7 +434,7 @@ Hdr* raw_alloc(size_t n) {
         // A decoded sprite the arena has no room for. With the heap roomy it goes there
         // (the cache may hold more than the arena while there is memory to spare);
         // otherwise the cache's oldest sprites make room for it here (d2cmp.cpp).
-        if (!h && a == &g_sprite && &hs_sprite_make_room && !toHold && !heap_roomy(n)) {
+        if (!h && a == &g_sprite && &hs_sprite_make_room && !toHold && !heap_spare(n)) {
             // Room made where it is cheapest; then, if that can't be done (owners not
             // known), the cache's oldest entries, a few; then the heap.
             for (int round = 0; round < 4 && !h; round++) {
@@ -436,7 +444,8 @@ Hdr* raw_alloc(size_t n) {
             // Nothing old enough to go: the heap, if it can hold the block; only when it
             // can't, sprites that are on screen.
             size_t freeBytes = 0, largest = 0;
-            bool heapCan = &hs_heap_room && hs_heap_room(&freeBytes, &largest) && largest >= sizeof(Hdr) + n + (64u << 10);
+            bool heapCan = heap_spare(sizeof(Hdr) + n);
+            (void)freeBytes; (void)largest;
             for (int round = 0; round < 4 && !h && !heapCan; round++) {
                 if (!sprite_window_evict(sizeof(Hdr) + n, true)) break;
                 h = (Hdr*)arena_alloc(*a, sizeof(Hdr) + n);

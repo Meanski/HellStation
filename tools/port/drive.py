@@ -84,7 +84,7 @@ def take_wp(act, row):
     time.sleep(3 * SLOW)  # let the level settle before looking around
 def go_back(pos):
     """Teleport back to `pos` (from player_pos): a hunt can leave the waypoint out of where's range."""
-    for _ in range(20):
+    for _ in range(45):
         now = player_pos()
         if not now: sys.exit("go back: no player")
         dx, dy = pos[0] - now[0], pos[1] - now[1]
@@ -92,15 +92,24 @@ def go_back(pos):
         x, y = toward(320 + (dx - dy) * 16, 232 + (dx + dy) * 8, 190)
         send(f"+5 move {x} {y}", f"+17 click {x} {y} right"); time.sleep(3 * SLOW)
     sys.exit(f"go back: still {dx},{dy} away")
-def hunt(rounds):
-    for i in range(rounds):
+def hunt(rounds, attacks=None):
+    """`rounds` steps of fighting. With `attacks`, go on until that many attacks have landed
+    (a step that only closes the distance doesn't count), for at most 3 * attacks + 8 steps:
+    the acts route used to spend its two rounds teleporting and never fought."""
+    landed = 0; lost = 0
+    for i in range(rounds if attacks is None else 3 * attacks + 8):
+        if attacks is not None and landed >= attacks: break
         mons = [x for x in where() if x[0] == "monster" and x[1] != 338]
-        if not mons: print("no monsters near"); break
+        if not mons:
+            if attacks is None or lost >= 4: print("no monsters near"); break
+            lost += 1  # look for some: a teleport to the right
+            send("+5 move 510 232", "+17 click 510 232 right"); time.sleep(3 * SLOW); print("no monsters near: teleported on")
+            continue
         _, cls, dx, dy, sx, sy = min(mons, key=lambda x: abs(x[2]) + abs(x[3]))
         if 40 <= sx <= 600 and 40 <= sy <= 420:
             steps = []
             for k in range(4): steps += [f"+{5+k*30} move {sx+k} {sy-24}", f"+{17+k*30} click {sx+k} {sy-24}"]
-            send(*steps); time.sleep(6 * SLOW); print(f"attacked monster {cls} at {sx},{sy}")
+            send(*steps); time.sleep(6 * SLOW); print(f"attacked monster {cls} at {sx},{sy}"); landed += 1
         else:
             x, y = toward(sx, sy, 190)
             send(f"+5 move {x} {y}", f"+17 click {x} {y} right"); time.sleep(3 * SLOW); print(f"teleported toward monster {cls} ({dx},{dy})")
@@ -134,4 +143,4 @@ elif cmd == "acts":
         field_wp = min(field_wp, key=lambda x: abs(x[2]) + abs(x[3]))[1] if field_wp else None
         print(f"act {act} field: arrived (waypoint object {field_wp})")
         print("  " + "\n  ".join(l[:120] for l in mem()))
-        hunt(rounds)
+        hunt(rounds, attacks=rounds)
