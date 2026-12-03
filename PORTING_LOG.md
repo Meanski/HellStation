@@ -2737,3 +2737,25 @@ In short: the seeded benchmark fight takes 108-110 s for 116 and its slow decode
   40; a unit turning is 9 small decodes (10 ms) and 9 reads' worth of waiting (25-50 ms
   in all); a sound's first play is 17-40 ms on the main thread.
 
+## 2026-12-04 (later): streamed music fed a little every frame; long frames halved
+
+In short: frames over 50 ms fall from 8-12 to 0-3 in a 250-frame window in town, and from
+17-57 to 2-16 in the benchmark fight, by feeding the music stream 4 KiB every 40 ms
+instead of 16 KiB lumps every 250 ms. The fight's time is unchanged (111.5 s).
+
+- **Why one frame in ten was long, standing still**: Storm's I/O thread tops up each
+  playing stream when it wakes (for a request, else every 250 ms: the idle wait in
+  `SFILE_CdThreadProc`), a 16 KiB chunk at a time until the buffer is full. On the PS2 a
+  chunk is read, unpacked and converted for the SPU2 at a priority above the game's:
+  15-25 ms taken from whichever frame it lands on, about four times a second.
+- **The change** (`overrides/storm_stream_pace.cpp`): `gnSSystemWaveBufferSize` is set to
+  4 KiB (one MPQ sector) before the first stream begins, and SFile.cpp's calls to
+  `WaitForSingleObject` are wrapped so the 250 ms idle wait is 40 ms. The first try set
+  the chunk only if it was still 0; Storm had already defaulted it, and nothing changed
+  (appends still 9,000 frames each): the log line saying what was set is the check.
+- **Measured** (seeded benchmark, second of two runs each): frames over 50 ms by window,
+  town 8-12 -> 0-3, fight 17-57 -> 2-16; frames of 80 ms and up in the whole run 102 -> 51;
+  the I/O thread's appends 90 of 9 ms -> 722 of at most 2 ms in 30 s, 0.76 -> 0.99 s in
+  all (more, smaller SPU2 writes). No "plays past what was written" (no underrun).
+  **Not yet heard by the owner** with this change in.
+

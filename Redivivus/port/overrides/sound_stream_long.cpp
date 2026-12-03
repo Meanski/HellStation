@@ -220,6 +220,7 @@ bool playing(const WavEntry* e) {
 // The music loops too, but is tens of MB: it streams as before.
 extern "C" volatile int hs_sprite_main_thread;
 extern "C" void hs_dsound_loop_next(void* buffer, int handle, uint32_t start);
+extern "C" void hs_storm_stream_pace(void);  // storm_stream_pace.cpp
 namespace {
 constexpr uint32_t kLoopMost = 768u << 10;  // of PCM: 219 KiB of SPU2 memory
 struct Feed {
@@ -339,6 +340,7 @@ extern "C" void hs_sound_loops_pump(void) {
 // per-voice lines (backend/ps2/audio.cpp) can be read as files.
 namespace D2Sound::Src::D2SoundSmp {
 HS_FC int SOUNDSMP_OpenAndStreamFile(int** smp, char* path, int32_t pos, int32_t loop) {
+    hs_storm_stream_pace();
     int kept = loop && smp && small_ram() ? loop_for(path) : 0;
     if (kept) hs_dsound_loop_next(smp[0], kept, (uint32_t)pos * 4);
     int ok = hs_orig_OpenAndStreamFile(smp, path, pos, loop);

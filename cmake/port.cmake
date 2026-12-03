@@ -145,6 +145,8 @@ set(HS_PORT_WRAPS
     "D2Sound|Source/D2Sound/Src/D2SoundSmp.cpp|_ZN7D2Sound3Src10D2SoundSmp30SOUNDSMP_LoadWavDataIntoBufferEP14D2SoundSmpStrcPij"
     "D2Sound|Source/D2Sound/Src/D2SoundSmp.cpp|_ZN7D2Sound3Src10D2SoundSmp26SOUNDSMP_OpenAndStreamFileEPPiPcii"
     "D2Client|Source/D2Client/Sound/SoundHdr.cpp|_ZN8D2Client5Sound8SoundHdr22SOUNDHDR_LoadSoundFileEiii"
+    # Not a definition: SFile.cpp's calls to WaitForSingleObject (overrides/storm_stream_pace.cpp).
+    "Storm|3rdparty/Storm/Source/SFile.cpp|WaitForSingleObject"
     # Not a definition: Codec.cpp's calls to memset (overrides/dcc_clear.cpp).
     "D2CMP|Source/D2CMP/SRC/Codec.cpp|memset"
     # No sprite preloading on a small-RAM target (overrides/sprite_precache_off.cpp).
