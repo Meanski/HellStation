@@ -219,6 +219,13 @@ HRESULT WINAPI B_Lock(Buffer* b, DWORD at, DWORD bytes, void** p1, DWORD* n1, vo
         g_scratch = (uint8_t*)p;
         g_scratchSize = bytes;
     }
+    // Silence first. The game writes a short sound and leaves the rest of what it
+    // locked alone (SOUNDSMP_WriteToBuffer stops at the last sound's end mark), as
+    // if the lock were the ring itself with its old contents; here it is a scratch
+    // every buffer shares, and what was left untouched was the last writer's audio:
+    // a burst of some other sound after each short one, until the game stopped the
+    // voice (the owner heard it as a buzz at each menu click, 2026-12-03).
+    memset(g_scratch, b->bits == 8 ? 0x80 : 0, bytes);
     b->locked = true;
     b->lockedAt = at;
     b->lockedBytes = bytes;
