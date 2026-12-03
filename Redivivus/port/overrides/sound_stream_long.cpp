@@ -34,8 +34,10 @@
 
 #if defined(HS_FAKE_I386)
 #  define HS_FC
+#  define HS_SC
 #else
 #  define HS_FC __attribute__((__fastcall__))
+#  define HS_SC __attribute__((__stdcall__))
 #endif
 
 struct D2MPQFileStrc;
@@ -44,6 +46,11 @@ HS_FC void hs_orig_SOUNDHDR_Init(uint32_t bBackground) __asm__("hs_orig__ZN8D2Cl
 HS_FC void hs_orig_SOUND_LoadWavFile(char* path) __asm__("hs_orig__ZN7D2Sound3Src11D2SoundFast17SOUND_LoadWavFileEPc");
 HS_FC void hs_orig_SOUND_PlaySoundEffect(uint8_t* path)
     __asm__("hs_orig__ZN7D2Sound3Src11D2SoundFast21SOUND_PlaySoundEffectEPh");
+HS_FC int hs_orig_OpenAndStreamFile(int** smp, char* path, int32_t pos, int32_t loop)
+    __asm__("hs_orig__ZN7D2Sound3Src10D2SoundSmp26SOUNDSMP_OpenAndStreamFileEPPiPcii");
+int hs_dsound_voice_of(void* buffer);
+HS_SC int hs_DdaGetPos(D2MPQFileStrc* f, uint32_t* pos, uint32_t* end)
+    __asm__("_ZN5Storm6Source5SFile14SFileDdaGetPosEP13D2MPQFileStrcPjS4_");
 HS_FC int hs_FreeClient(void* p, const char* file, int32_t line, int32_t z)
     __asm__("_ZN3Fog6Memory16FreeClientMemoryEPvPcii");
 HS_FC uint8_t* hs_SoundRow(int32_t id) __asm__("_ZN8D2Client5Sound8SoundHdr27TXT_sounds_GetLineBySoundIdEi");
@@ -198,6 +205,156 @@ bool playing(const WavEntry* e) {
     return false;
 }
 }  // namespace
+
+// ---- Looping streams kept by the backend -------------------------------------------
+// A looping sound that streams (an area's ambience, a fire) is read, unpacked and
+// converted for as long as it plays, pass after pass. Where the backend can keep
+// a loop whole in its own sound memory (the PS2: SPU2 memory, hardware looping),
+// a looping stream of up to kLoopMost bytes plays from there instead:
+// SOUNDSMP_OpenAndStreamFile (wrapped) asks for the buffer to be put on the kept
+// loop, then starts the stream as before, so the game's and Storm's bookkeeping
+// is unchanged; the buffer reports a play cursor that doesn't move, so Storm fills
+// it once and then reads no more. The loop itself is read here, from a second
+// handle on the file, 16 KiB a frame (hs_sound_loops_pump, called by the backend
+// once a frame on the main thread), and stays kept after the stream ends.
+// The music loops too, but is tens of MB: it streams as before.
+extern "C" volatile int hs_sprite_main_thread;
+extern "C" void hs_dsound_loop_next(void* buffer, int handle, uint32_t start);
+namespace {
+constexpr uint32_t kLoopMost = 768u << 10;  // of PCM: 219 KiB of SPU2 memory
+struct Feed {
+    int loop;            // the backend's handle; 0: slot free
+    D2MPQFileStrc* f;
+    uint32_t left;       // bytes of sound still to read
+    int ch;
+};
+Feed g_feeds[4];
+int16_t g_feedBuf[8192];
+unsigned g_feedsDone;
+
+uint32_t key_of(const char* path) {
+    uint32_t h = 2166136261u;
+    for (; *path; path++) {
+        char c = *path == '/' ? '\\' : *path;
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        h = (h ^ (uint8_t)c) * 16777619u;
+    }
+    return h ? h : 1;
+}
+bool read_all(D2MPQFileStrc* f, void* to, uint32_t n) {
+    uint32_t got = 0;
+    return hs_FileRead(f, to, n, &got, nullptr, nullptr, 0) && got == n;
+}
+// Opens a WAV and reads up to its samples: 16-bit PCM only.
+D2MPQFileStrc* open_pcm(char* path, int* ch, uint32_t* bytes) {
+    D2MPQFileStrc* f = nullptr;
+    if (!hs_FileOpen(path, &f) || !f) return nullptr;
+    uint8_t h[16];
+    bool ok = read_all(f, h, 12) && !memcmp(h, "RIFF", 4) && !memcmp(h + 8, "WAVE", 4), fmt = false;
+    while (ok) {
+        uint32_t size;
+        if (!(ok = read_all(f, h, 8))) break;
+        memcpy(&size, h + 4, 4);
+        if (!memcmp(h, "data", 4)) {
+            *bytes = size;
+            if (fmt) return f;
+            break;
+        }
+        uint32_t skip = size + (size & 1);
+        if (!memcmp(h, "fmt ", 4) && size >= 16) {
+            uint8_t w[16];
+            if (!(ok = read_all(f, w, 16))) break;
+            uint16_t tag, channels, bits;
+            memcpy(&tag, w, 2);
+            memcpy(&channels, w + 2, 2);
+            memcpy(&bits, w + 14, 2);
+            if (tag != 1 || bits != 16 || (channels != 1 && channels != 2)) break;
+            *ch = channels;
+            fmt = true;
+            skip -= 16;
+        }
+        for (uint8_t junk[64]; ok && skip;) {
+            uint32_t n = skip < sizeof junk ? skip : (uint32_t)sizeof junk;
+            ok = read_all(f, junk, n);
+            skip -= n;
+        }
+    }
+    hs_FileClose(f);
+    return nullptr;
+}
+// Reads and hands over the next 16 KiB. What the loop wants next (0: this feed is over).
+int feed_step(Feed& fd) {
+    uint32_t n = fd.left < sizeof g_feedBuf ? fd.left : (uint32_t)sizeof g_feedBuf;
+    int wants = 0;
+    if (n && read_all(fd.f, g_feedBuf, n)) {
+        fd.left -= n;
+        wants = hs_audio_loop_write(fd.loop, g_feedBuf, n / (2 * (uint32_t)fd.ch));
+    }
+    if (!wants || !fd.left) {
+        hs_FileClose(fd.f);
+        fd = Feed{};
+        g_feedsDone++;
+        return 0;
+    }
+    return wants;
+}
+// The kept loop for a looping stream about to start, made if there is room. 0: none.
+int loop_for(char* path) {
+    if (!hs_audio_loop_find || !path || hs_sprite_main_thread != (int)hs_thread_id()) return 0;
+    uint32_t key = key_of(path);
+    if (int have = hs_audio_loop_find(key)) return have;
+    Feed* fd = nullptr;
+    for (Feed& x : g_feeds)
+        if (!x.loop && !fd) fd = &x;
+    if (!fd) return 0;
+    int ch = 0;
+    uint32_t bytes = 0;
+    D2MPQFileStrc* f = open_pcm(path, &ch, &bytes);
+    if (!f) return 0;
+    int loop = bytes <= kLoopMost ? hs_audio_loop_create(key, ch, bytes / (2 * (uint32_t)ch)) : 0;
+    if (!loop) {
+        hs_FileClose(f);
+        return 0;
+    }
+    static int s_logs;
+    if (s_logs < 40) {
+        s_logs++;
+        hs_log("sound loop: %s kept by the backend (%u KiB of sound, %d ch)", path, (unsigned)(bytes >> 10), ch);
+    }
+    *fd = Feed{loop, f, bytes, ch};
+    feed_step(*fd);  // something to play at once
+    return loop;
+}
+}  // namespace
+
+extern "C" void hs_sound_loops_pump(void) {
+    for (Feed& fd : g_feeds) {
+        if (!fd.loop) continue;
+        int wants = feed_step(fd);
+        for (int more = 0; wants == 2 && more < 3; more++) wants = feed_step(fd);  // a voice is close behind
+    }
+}
+
+// Each stream's start is logged with its backend voice, so the audio report's
+// per-voice lines (backend/ps2/audio.cpp) can be read as files.
+namespace D2Sound::Src::D2SoundSmp {
+HS_FC int SOUNDSMP_OpenAndStreamFile(int** smp, char* path, int32_t pos, int32_t loop) {
+    int kept = loop && smp && small_ram() ? loop_for(path) : 0;
+    if (kept) hs_dsound_loop_next(smp[0], kept, (uint32_t)pos * 4);
+    int ok = hs_orig_OpenAndStreamFile(smp, path, pos, loop);
+    if (kept) hs_dsound_loop_next(smp[0], 0, 0);  // if the stream never began
+    static int s_logs;
+    if (smp && s_logs < 200) {
+        s_logs++;
+        uint32_t at = 0, bytes = 0;
+        if (ok) hs_DdaGetPos((D2MPQFileStrc*)smp[0x12], &at, &bytes);
+        hs_log("sound stream: %s on voice %d, %u KiB of sound from %u, buffer %u KiB%s%s", path ? path : "?",
+               hs_dsound_voice_of(smp[0]), (unsigned)(bytes >> 10), (unsigned)pos * 4, (unsigned)((uintptr_t)smp[1] >> 10),
+               loop ? ", looping" : "", ok ? "" : " (failed)");
+    }
+    return ok;
+}
+}  // namespace D2Sound::Src::D2SoundSmp
 
 namespace D2Sound::Src::D2SoundFast {
 HS_FC void SOUND_LoadWavFile(char* path) {

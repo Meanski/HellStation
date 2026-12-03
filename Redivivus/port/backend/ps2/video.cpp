@@ -113,7 +113,9 @@ int hs_video_open(int width, int height, const char*) {
 
 void hs_video_set_title(const char*) {}
 
+extern "C" void hs_sound_loops_pump(void) __attribute__((weak));  // overrides/sound_stream_long.cpp
 void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, const uint32_t* palette) {
+    if (hs_sound_loops_pump) hs_sound_loops_pump();
     if (!g_gs || width != g_frameW || height != g_frameH) hs_video_open(width, height, nullptr);
     for (unsigned i = 0; i < 256; i++) g_palette[i] = palette[i];
     if (height > 512) hw_lend(false);  // a tall frame (a menu) needs its texture whole

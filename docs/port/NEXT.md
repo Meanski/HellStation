@@ -27,8 +27,9 @@ the wait for it). Hitches are those waits, and half of the waiting is behind str
 sound on the I/O thread: sound off is 108.7 s for 129.5 (PORTING_LOG, 2026-12-03, evening).
 Moving the waits off the main thread gave nothing back (one processor): it is the sound
 work itself, continuous streams of music and ambience unpacked and encoded again for the
-SPU2. Next for fights: ambience loops kept encoded in SPU2 memory, and no encoding of what
-won't play. Side
+SPU2. Looping ambience is now kept whole in SPU2 memory and looped by the hardware
+(PORTING_LOG, 2026-12-03, night): the benchmark fight is 119 s for 129. **It needs a
+listen** (the loop seam). What is left of sound's cost is mostly the music stream. Side
 job: cold data out of RAM (string tables 1.2 MB, raw tables 2.1 MB). Act 4's town needs
 Tyrael's 1.8 MB of files somewhere other than the sprite arena.
 Parked, the owner undecided: fewer facings and no auras while the cache thrashes.

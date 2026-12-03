@@ -190,6 +190,16 @@ void     hs_audio_voice_params(int v, int volLeft, int volRight, uint32_t rate);
 // Converted sounds kept for replay (PS2 only; weak elsewhere, 0 = not kept).
 int      hs_audio_store_take(int v, uint32_t frames) __attribute__((weak));
 int      hs_audio_store_put(int v, int handle, uint32_t frames) __attribute__((weak));
+// Optional (the PS2 backend): a looping sound kept whole in the backend's own
+// sound memory and looped by the hardware. Created empty by key, filled in order
+// with hs_audio_loop_write (1: wants more, 2: wants more now, a voice is close
+// behind; 0: full or gone), and played by attaching a reset voice to it: the
+// voice then ignores appends until its next reset.
+int      hs_audio_loop_find(uint32_t key) __attribute__((weak));                              // handle, or 0
+int      hs_audio_loop_create(uint32_t key, int channels, uint32_t frames) __attribute__((weak));
+int      hs_audio_loop_write(int loop, const int16_t* frames, uint32_t count) __attribute__((weak));
+int      hs_audio_loop_wants(int loop) __attribute__((weak));
+int      hs_audio_voice_attach(int v, int loop, uint32_t startFrame) __attribute__((weak));
 
 // ---- A second-level cache for decoded sprites (optional) ---------------------
 // Memory outside the game's heap (the PS2's IOP) holding copies of decodes,

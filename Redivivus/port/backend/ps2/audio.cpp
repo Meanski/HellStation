@@ -82,7 +82,9 @@ struct Encoder {
 // quantising is a shift (the EE divides slowly). Silent blocks, which the
 // game writes plenty of (it pads every short sound to its whole buffer), skip
 // the search: in town the encoder was 37% of the EE before both.
-void encode_block(Encoder& e, const int16_t* x, int stride, uint8_t flags, uint8_t* out) {
+// `plain` keeps to filter 0, which predicts nothing: a block the hardware can jump
+// to from anywhere (a kept loop's first block, reached from its last).
+void encode_block(Encoder& e, const int16_t* x, int stride, uint8_t flags, uint8_t* out, bool plain = false) {
     int any = 0;
     for (int i = 0; i < 28; i++) any |= x[i * stride];
     if (!any && !e.s1 && !e.s2) {
@@ -116,6 +118,7 @@ void encode_block(Encoder& e, const int16_t* x, int stride, uint8_t flags, uint8
         float en = (float)r0 * (1.0f + a * a + b * b) - 2.0f * a * (float)r1 - 2.0f * b * (float)r2 + 2.0f * a * b * (float)r1;
         if (en < bestE) { bestE = en; best = f; }
     }
+    if (plain) best = 0;
     int worstBest = 0;
     {
         int s1 = e.s1, s2 = e.s2;
@@ -232,6 +235,7 @@ uint32_t ring_take(uint32_t blocks) {
     }
     return at;
 }
+bool loop_drop_one();
 uint32_t ring_take_raw(uint32_t blocks) {
     for (int i = 0; i < g_spareCount; i++) {
         if (g_spare[i].blocks != blocks) continue;
@@ -245,6 +249,7 @@ uint32_t ring_take_raw(uint32_t blocks) {
         spu_free(r.at, r.blocks * 16);
         at = ring_format(blocks);
     }
+    while (!at && loop_drop_one()) at = ring_format(blocks);  // then from kept loops nothing plays
     return at;
 }
 void ring_give(uint32_t at, uint32_t blocks) {
@@ -273,6 +278,11 @@ struct Voice {
     bool replayed;            // filled from the replay store since its last reset
     uint32_t keyOnMs;         // when it was last keyed on
     bool flaggedPast;         // logged as playing past what was written
+    int loop;                 // 1 + the kept loop it plays instead of its ring, or 0
+    uint32_t ownRing[2], ownBlocks;  // its ring, while it plays a loop
+    // Since the last audio report: blocks converted (silent ones apart), frames that
+    // reached the ring and were never played, stream restarts.
+    uint32_t statLoud, statSilent, statUnplayed, statResets;
 };
 Voice g_voices[kVoices];
 bool g_hwUsed[kHwVoices];
@@ -328,6 +338,50 @@ void key(Voice& v, bool on) {
 uint64_t g_encodedBlocks, g_encodedResets, g_unplayed;  // for the 30 s report
 
 // Brings every playing voice's played count up to date.
+
+// ---- Kept loops: looping sounds whole in SPU2 memory -------------------------------
+// A looping sound the game streams (an area's ambience, a fire) is converted on
+// every pass, for as long as it plays: in a fight three of them were 70% of all
+// conversion (PORTING_LOG, 2026-12-03). A kept loop is the whole sound, converted
+// once into SPU2 memory with the loop flags on its first and last blocks; a voice
+// attached to it is pointed there instead of at its ring and the hardware does
+// the looping. Its length is cut to whole groups (at most 5 ms off the end), and
+// its first block is encoded plain so the jump back from the end decodes cleanly.
+// Loops no voice plays are let go, oldest first, when SPU2 memory runs short.
+struct Loop {
+    uint32_t key, at[2], blocks;
+    uint32_t written;         // blocks converted so far
+    uint32_t lastUse;
+    uint16_t gen;
+    uint8_t channels, used;
+    Encoder enc[2];
+    int16_t carry[kGroupFrames * 2];
+    uint32_t carried;
+};
+constexpr int kLoops = 8;
+Loop g_loops[kLoops];
+uint16_t g_loopGen;
+uint32_t g_loopBytes, g_loopsMade, g_loopsDropped, g_loopAttaches;
+Loop* loop_of(int handle) {
+    uint32_t h = (uint32_t)handle - 1, i = h & 0xff;
+    if (handle <= 0 || i >= (uint32_t)kLoops) return nullptr;
+    Loop& l = g_loops[i];
+    return l.used && l.gen == (uint16_t)(h >> 8) ? &l : nullptr;
+}
+int loop_handle(const Loop& l) { return (int)((uint32_t)l.gen << 8 | (uint32_t)(&l - g_loops)) + 1; }
+int loop_users(const Loop& l);
+// Lets the least recently used loop no voice plays go. False if there is none.
+bool loop_drop_one() {
+    Loop* pick = nullptr;
+    for (Loop& l : g_loops)
+        if (l.used && !loop_users(l) && (!pick || (int32_t)(l.lastUse - pick->lastUse) < 0)) pick = &l;
+    if (!pick) return false;
+    for (int c = 0; c < pick->channels; c++) spu_free(pick->at[c], pick->blocks * 16);
+    g_loopBytes -= pick->blocks * 16 * pick->channels;
+    g_loopsDropped++;
+    pick->used = 0;
+    return true;
+}
 
 // ---- Replay store: converted sounds kept in SPU2 memory ----------------------------
 // A sound the game loads whole into a buffer (non-looping, shorter than the
@@ -537,6 +591,27 @@ void poll(bool force) {
                (unsigned)(g_ringsInUse >> 10), (unsigned)(g_ringsPeak >> 10), (unsigned)((kStoreAt - kSpuBase) >> 10),
                store_count(), (unsigned)(g_storeLive >> 10), (unsigned)g_storeTakes, (unsigned)g_storePuts,
                (unsigned)g_storeMisses);
+        for (Voice& v : g_voices) {
+            if (v.used && (v.statLoud || v.statSilent || v.statResets))
+                hs_log("audio voice %d: %d ch at %u Hz, ring %u frames, %s; converted %u frames (%u more silent), %u unplayed, %u restarts",
+                       (int)(&v - g_voices), v.channels, (unsigned)v.rate, (unsigned)(v.blocks * 28),
+                       v.playing ? "playing" : "stopped", (unsigned)(v.statLoud * 28), (unsigned)(v.statSilent * 28),
+                       (unsigned)v.statUnplayed, (unsigned)v.statResets);
+            v.statLoud = v.statSilent = v.statUnplayed = v.statResets = 0;
+        }
+        {
+            int kept = 0, whole = 0, playing = 0;
+            for (Loop& l : g_loops) {
+                if (!l.used) continue;
+                kept++;
+                whole += l.written == l.blocks;
+                playing += loop_users(l) != 0;
+            }
+            if (kept || g_loopsMade)
+                hs_log("audio loops: %d kept in %u KiB of SPU2 memory (%d whole, %d playing); %u made, %u let go, %u plays from them",
+                       kept, (unsigned)(g_loopBytes >> 10), whole, playing, (unsigned)g_loopsMade, (unsigned)g_loopsDropped,
+                       (unsigned)g_loopAttaches);
+        }
         g_encodedBlocks = g_encodedResets = g_unplayed = 0;
     }
     g_lastPoll = now;
@@ -552,8 +627,17 @@ void poll(bool force) {
         // A voice sounding ring blocks nothing was written to since its stream
         // restarted plays whatever an earlier sound left there (a stream fed
         // too slowly loops and stutters): logged once a stream, 40 in all.
+        // A voice on a kept loop that has played more than the loop holds, and is
+        // still inside it, was turned round by the hardware: logged once a stream.
+        static int s_roundLogs;
+        if (v.loop && !v.flaggedPast && v.played > (uint64_t)v.blocks * 28 && s_roundLogs < 20) {
+            s_roundLogs++;
+            v.flaggedPast = true;
+            hs_log("audio: voice %d went round its kept loop (%u frames) on the hardware", (int)(&v - g_voices),
+                   (unsigned)(v.blocks * 28));
+        }
         static int s_pastLogs;
-        if (!v.flaggedPast && v.played > v.appended + v.carried + kGroupFrames && s_pastLogs < 40) {
+        if (!v.loop && !v.flaggedPast && v.played > v.appended + v.carried + kGroupFrames && s_pastLogs < 40) {
             s_pastLogs++;
             v.flaggedPast = true;
             hs_log("audio: voice %d (%s, %d ch, ring %u frames) plays past what was written: played %u, written %u, keyed on %u ms ago",
@@ -574,9 +658,12 @@ void write_groups(Voice& v, const int16_t* frames, uint32_t groups) {
         for (int c = 0; c < v.channels; c++) {
             uint8_t* out = (uint8_t*)g_rpc + HSA_HEADER;
             uint64_t t0 = hs_perf_counter();
-            for (uint32_t i = 0; i < n; i++)
+            for (uint32_t i = 0; i < n; i++) {
                 encode_block(v.enc[c], frames + (size_t)i * 28 * v.channels + c, v.channels,
                              block_flags(block + i, v.blocks), out + i * 16);
+                if (out[i * 16] == 12) v.statSilent++;
+                else v.statLoud++;
+            }
             uint64_t t1 = hs_perf_counter();
             spu_write(v.ring[c] + block * 16, n * 16);
             g_encodeTicks += t1 - t0;
@@ -711,6 +798,183 @@ int hs_audio_open(void) {
     return 1;
 }
 
+namespace {
+int loop_users(const Loop& l) {
+    int n = 0;
+    for (const Voice& v : g_voices) n += v.used && v.loop == (int)(&l - g_loops) + 1;
+    return n;
+}
+// A voice goes back to its own ring (stopped by the caller).
+void loop_detach(Voice& v) {
+    if (!v.loop) return;
+    g_loops[v.loop - 1].lastUse = hs_ticks_ms();
+    v.ring[0] = v.ownRing[0];
+    v.ring[1] = v.ownRing[1];
+    v.blocks = v.ownBlocks;
+    v.loop = 0;
+}
+// 0: whole. 1: more to convert. 2: and a voice plays within 0.75 s of where it ends.
+int loop_wants(Loop& l) {
+    if (l.written == l.blocks) return 0;
+    uint64_t most = 0;
+    bool any = false;
+    for (Voice& v : g_voices) {
+        if (!v.used || v.loop != (int)(&l - g_loops) + 1 || !v.playing) continue;
+        any = true;
+        if (v.played > most) most = v.played;
+    }
+    return any && most + 16384 > (uint64_t)l.written * 28 ? 2 : 1;
+}
+}  // namespace
+
+int hs_audio_loop_find(uint32_t key) {
+    audio_lock();
+    int h = 0;
+    for (Loop& l : g_loops)
+        if (l.used && l.key == key) h = loop_handle(l);
+    audio_unlock();
+    return h;
+}
+
+int hs_audio_loop_create(uint32_t key, int channels, uint32_t frames) {
+    if (g_state != 1 || channels < 1 || channels > 2) return 0;
+    uint32_t blocks = frames / kGroupFrames * 4;
+    if (blocks < 8) return 0;
+    audio_lock();
+    int h = 0;
+    Loop* l = nullptr;
+    for (Loop& x : g_loops)
+        if (!x.used && !l) l = &x;
+    if (!l && loop_drop_one())
+        for (Loop& x : g_loops)
+            if (!x.used && !l) l = &x;
+    if (l) {
+        *l = Loop{};
+        bool ok = true;
+        for (int c = 0; c < channels && ok; c++) {
+            l->at[c] = ring_format(blocks);  // silent, with the loop flags, until it is converted
+            while (!l->at[c] && loop_drop_one()) l->at[c] = ring_format(blocks);
+            ok = l->at[c] != 0;
+        }
+        if (ok) {
+            l->key = key;
+            l->blocks = blocks;
+            l->channels = (uint8_t)channels;
+            l->gen = ++g_loopGen ? g_loopGen : ++g_loopGen;
+            l->lastUse = hs_ticks_ms();
+            l->used = 1;
+            g_loopBytes += blocks * 16 * (uint32_t)channels;
+            g_loopsMade++;
+            h = loop_handle(*l);
+        } else {
+            for (int c = 0; c < channels; c++)
+                if (l->at[c]) spu_free(l->at[c], blocks * 16);
+        }
+    }
+    audio_unlock();
+    return h;
+}
+
+int hs_audio_loop_wants(int handle) {
+    audio_lock();
+    Loop* l = loop_of(handle);
+    int r = l ? loop_wants(*l) : 0;
+    audio_unlock();
+    return r;
+}
+
+int hs_audio_loop_write(int handle, const int16_t* frames, uint32_t count) {
+    audio_lock();
+    Loop* l = loop_of(handle);
+    if (!l) { audio_unlock(); return 0; }
+    poll(false);
+    const int ch = l->channels;
+    while (count && l->written < l->blocks) {
+        const int16_t* from = frames;
+        uint32_t groups = 0;
+        if (l->carried || count < kGroupFrames) {
+            uint32_t n = kGroupFrames - l->carried;
+            if (n > count) n = count;
+            memcpy(&l->carry[l->carried * ch], frames, sizeof(int16_t) * n * ch);
+            l->carried += n;
+            frames += n * ch;
+            count -= n;
+            if (l->carried < kGroupFrames) break;
+            l->carried = 0;
+            from = l->carry;
+            groups = 1;
+        } else {
+            groups = count / kGroupFrames;
+            if (groups > 256) groups = 256;  // one RPC
+            if (groups > (l->blocks - l->written) / 4) groups = (l->blocks - l->written) / 4;
+            frames += (size_t)groups * kGroupFrames * ch;
+            count -= groups * kGroupFrames;
+        }
+        uint32_t n = groups * 4;
+        for (int c = 0; c < ch; c++) {
+            uint8_t* out = (uint8_t*)g_rpc + HSA_HEADER;
+            uint64_t t0 = hs_perf_counter();
+            for (uint32_t i = 0; i < n; i++)
+                encode_block(l->enc[c], from + (size_t)i * 28 * ch + c, ch, block_flags(l->written + i, l->blocks),
+                             out + i * 16, l->written + i == 0);
+            uint64_t t1 = hs_perf_counter();
+            spu_write(l->at[c] + l->written * 16, n * 16);
+            g_encodeTicks += t1 - t0;
+            g_writeTicks += hs_perf_counter() - t1;
+            g_encodedBlocks += n;
+        }
+        l->written += n;
+        // Whole: its two ends read back (the first 20 loops), where the hardware turns.
+        static int s_checks;
+        if (l->written == l->blocks && s_checks < 20) {
+            s_checks++;
+            uint8_t ends[2][2];
+            for (int e = 0; e < 2; e++) {
+                g_rpc[0] = l->at[0] + (e ? (l->blocks - 4) * 16 : 0);
+                g_rpc[1] = 64;
+                call(HSA_READ, 64, HSA_HEADER + 64);
+                const uint8_t* b = (const uint8_t*)g_rpc + HSA_HEADER + (e ? 48 : 0);
+                ends[e][0] = b[0];
+                ends[e][1] = b[1];
+            }
+            hs_log("audio loop whole: %u frames a channel; first block filter %u, flags %02x (want 0, 06); last block flags %02x (want 03)",
+                   (unsigned)(l->blocks * 28), (unsigned)(ends[0][0] >> 4), (unsigned)ends[0][1], (unsigned)ends[1][1]);
+        }
+    }
+    int r = loop_wants(*l);
+    audio_unlock();
+    return r;
+}
+
+// Points a voice at a kept loop. A loop still being converted plays from its start;
+// a whole one from startFrame.
+int hs_audio_voice_attach(int id, int handle, uint32_t startFrame) {
+    audio_lock();
+    Voice* v = voice(id);
+    Loop* l = loop_of(handle);
+    int ok = 0;
+    if (v && l && l->channels == v->channels) {
+        bool was = v->playing;
+        if (was) key(*v, false);
+        loop_detach(*v);
+        v->ownRing[0] = v->ring[0];
+        v->ownRing[1] = v->ring[1];
+        v->ownBlocks = v->blocks;
+        v->ring[0] = l->at[0];
+        v->ring[1] = l->at[1];
+        v->blocks = l->blocks;
+        v->loop = (int)(l - g_loops) + 1;
+        v->appended = v->carried = v->skip = 0;
+        v->played = l->written == l->blocks ? (uint64_t)startFrame % ((uint64_t)l->blocks * 28) / 28 * 28 : 0;
+        l->lastUse = hs_ticks_ms();
+        g_loopAttaches++;
+        if (was) key(*v, true);
+        ok = 1;
+    }
+    audio_unlock();
+    return ok;
+}
+
 int hs_audio_voice_create(int channels, uint32_t capacity) {
     if (g_state != 1 || channels < 1 || channels > 2 || !capacity) return -1;
     audio_lock();
@@ -755,6 +1019,7 @@ void hs_audio_voice_destroy(int id) {
     audio_lock();
     if (Voice* v = voice(id)) {
         if (v->playing) key(*v, false);
+        loop_detach(*v);
         for (int c = 0; c < v->channels; c++) {
             ring_give(v->ring[c], v->blocks);
             g_hwUsed[v->hw[c]] = false;
@@ -769,8 +1034,14 @@ void hs_audio_voice_reset(int id) {
     if (Voice* v = voice(id)) {
         if (v->playing) key(*v, false);
         v->playing = false;
+        if (v->loop) v->appended = v->played;  // nothing of a kept loop counts as unplayed
+        loop_detach(*v);
         g_encodedResets++;
-        if (v->appended > v->played) g_unplayed += (v->appended - v->played) * v->channels;
+        if (v->appended > v->played) {
+            g_unplayed += (v->appended - v->played) * v->channels;
+            v->statUnplayed += (uint32_t)(v->appended - v->played) * v->channels;
+        }
+        v->statResets++;
         v->appended = v->played = 0;
         v->replayed = false;
         v->flaggedPast = false;
@@ -802,7 +1073,7 @@ void hs_audio_voice_append(int id, const int16_t* frames, uint32_t count) {
     timed.frames = count;
     audio_lock();
     Voice* v = voice(id);
-    if (!v) { audio_unlock(); return; }
+    if (!v || v->loop) { audio_unlock(); return; }  // a kept loop needs nothing appended
     if (v->playing) poll(false);
     const int ch = v->channels;
     // Frames whose time has passed: drop up to the next group boundary at or

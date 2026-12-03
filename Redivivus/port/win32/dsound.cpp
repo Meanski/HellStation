@@ -87,6 +87,10 @@ struct Buffer {
     bool fresh;               // nothing appended since the stream restarted
     bool locked;              // holds the shared scratch, between Lock and Unlock
     DWORD lockedAt, lockedBytes;
+    // A kept loop (the backend's, where it has them) played instead of what is
+    // written: `loop` while it plays, `loopNext` to be taken up by the next restart.
+    int loop, loopNext;
+    DWORD loopStart;          // where in the loop to start, in bytes
 };
 
 hs_mutex* g_lock;
@@ -118,6 +122,11 @@ void restart(Buffer* b, DWORD at) {
     if (b->voice >= 0) hs_audio_voice_reset(b->voice);
     b->origin = b->expect = at % (b->size ? b->size : 1);
     b->fresh = true;
+    b->loop = 0;  // the reset took the voice off its loop
+    if (b->loopNext && b->voice >= 0 && hs_audio_voice_attach &&
+        hs_audio_voice_attach(b->voice, b->loopNext, b->loopStart / frame_bytes(b)))
+        b->loop = b->loopNext;
+    b->loopNext = 0;
     if (b->playing && b->voice >= 0) hs_audio_voice_play(b->voice, 1);
 }
 DWORD play_cursor(Buffer* b) {
@@ -169,7 +178,9 @@ HRESULT WINAPI B_GetCaps(Buffer* b, BufferCaps* caps) {
 }
 HRESULT WINAPI B_GetCurrentPosition(Buffer* b, DWORD* play, DWORD* write) {
     lock();
-    DWORD p = play_cursor(b);
+    // A buffer on a kept loop reports a cursor that never moves, so whoever streams
+    // into it (Storm refills behind the cursor) stops once the buffer is full.
+    DWORD p = b->loop ? b->origin : play_cursor(b);
     unlock();
     if (play) *play = p;
     if (write) *write = b->size ? (p + frame_bytes(b) * 64) % b->size : 0;  // a little ahead, like hardware
@@ -227,9 +238,11 @@ HRESULT WINAPI B_Unlock(Buffer* b, void* p1, DWORD n1, void*, DWORD) {
     if (n1 > b->lockedBytes) n1 = b->lockedBytes;
     if (b->voice >= 0) {
         lock();
-        if (b->lockedAt != b->expect && !b->fresh) restart(b, b->lockedAt);
-        if (b->fresh) b->origin = b->lockedAt;
-        append(b, p1, n1);
+        if (!b->loop) {
+            if (b->lockedAt != b->expect && !b->fresh) restart(b, b->lockedAt);
+            if (b->fresh) b->origin = b->lockedAt;
+            append(b, p1, n1);
+        }
         b->fresh = false;
         b->expect = (b->lockedAt + n1) % b->size;
         unlock();
@@ -310,6 +323,24 @@ extern "C" int hs_dsound_fill_kept(void* buffer, int handle) {
     }
     unlock();
     return ok;
+}
+
+// The backend voice behind a buffer (-1: none), for logs that name what a voice plays.
+extern "C" int hs_dsound_voice_of(void* buffer) {
+    Buffer* b = (Buffer*)buffer;
+    return b && !b->primary ? b->voice : -1;
+}
+
+// For overrides/sound_stream_long.cpp: the next restart of this buffer (a stream
+// beginning in it sets its position) plays kept loop `handle` from byte `start`
+// of the sound. 0 takes the request back.
+extern "C" void hs_dsound_loop_next(void* buffer, int handle, uint32_t start) {
+    Buffer* b = (Buffer*)buffer;
+    if (!b || b->primary || b->bits != 16) return;
+    lock();
+    b->loopNext = handle;
+    b->loopStart = start;
+    unlock();
 }
 
 const BufferVtbl kBufferVtbl = {

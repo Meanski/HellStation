@@ -2556,3 +2556,46 @@ arrives. Sound, not sprites, is the lever for fights now.**
   hardware loops them for nothing; 640 KiB of SPU2 memory already does this for short
   sounds), and encoding only what will be played. Neither is started.
 
+## 2026-12-03 (night): looping ambience kept in SPU2 memory; fights 8% faster
+
+In short: the benchmark fight takes 119 s for 129 (five runs: 115.6-123.1 s; sound off is
+108.7) by keeping each looping ambience whole on the sound chip and letting the hardware
+loop it, instead of reading, unpacking and converting it again on every pass.
+
+- **Which sound it was** (the audio report now has a line a voice, and each stream's
+  start is logged with its file and voice). In 30 s of the fight: the music 1.31 M
+  channel-frames converted, `ambient\scene\wilderness day 2.wav` 1.29 M, `rain2.wav`
+  1.18 M, `object\fire4.wav` 0.63 M. So the music is 30% and three looping sounds are
+  70%. Their sizes: 655, 200 and 217 KiB of PCM, 306 KiB as SPU2 blocks; 462 KiB of SPU2
+  memory was unused.
+- **Kept loops** (`backend/ps2/audio.cpp`): a loop is the whole sound converted once into
+  SPU2 memory, loop-start flag on its first block and loop-end on its last. A voice
+  attached to one is pointed there instead of at its ring; appends to it are dropped.
+  The length is cut to whole 112-frame groups (at most 5 ms off the end) and the first
+  block is encoded with filter 0, which predicts nothing, so the jump back from the end
+  decodes cleanly. Up to 8 loops; the least recently used one no voice plays goes when
+  SPU2 memory runs short (for a new loop or for a voice's ring).
+- **The game's side** (`overrides/sound_stream_long.cpp`, a wrap on
+  `SOUNDSMP_OpenAndStreamFile`; `win32/dsound.cpp`): for a looping stream of up to
+  768 KiB the wrap asks for the buffer to go on the kept loop at its next restart, then
+  starts the stream as before, so D2Sound's and Storm's state is what it always was.
+  Storm refills a stream behind the buffer's play cursor; a buffer on a kept loop reports
+  a cursor that doesn't move, so Storm fills it once (dropped unconverted) and reads no
+  more. The loop itself is read from a second handle on the file, 16 KiB a frame from the
+  main thread (up to four when a voice plays within 0.75 s of its end), then the handle
+  is closed. A later stream of the same file attaches at once, from the position the
+  game asked for. The music (21-41 MB a track) streams as before.
+- **Checked**: each finished loop's ends are read back from the SPU2 (first block filter
+  0 and flags 06, last block flags 03: as wanted, all three), and a voice that has played
+  more than its loop holds while still inside it is logged ("went round its kept loop on
+  the hardware": seen for all three). Town to town with fights through Acts 1-5 on the
+  retail heap: no halt; 9 loops made, 6 let go, at most 396 KiB kept. The Linux build
+  links (its backend keeps no loops; the wrap does nothing there).
+  **Not checked: how it sounds.** The loop's seam and the 5 ms cut need a listen.
+- **Numbers** (seeded benchmark, fight section): before 128.1, 131.9 s (and 127.0, 129.5
+  earlier today); after 115.6, 115.8, 122.0, 123.1, 118.4 s. The I/O thread's appends in
+  30 s of the fight: 81 calls and 0.72 s (the music alone), from about 280 and 2.4 s.
+- **What is left of sound's cost** (about 10 of its 21 s): the music stream, Storm's one
+  fill of the buffer at each stream start (read and unpacked, then dropped), and
+  whole-buffer fills of sounds on their first play (20 ms each on the main thread).
+
