@@ -35,7 +35,8 @@ struct hs_mutex { volatile int owner; int depth; volatile int waiter; };  // wai
 constexpr int kCondWaiters = 32;
 struct hs_cond { int waiters[kCondWaiters]; int n; };
 
-static int self_id() { return GetThreadId() + 1; }  // 0 means "free"
+extern "C" { static int ee_tid(); }  // GetThreadId without the system call (below)
+static int self_id() { return ee_tid() + 1; }  // 0 means "free"
 
 extern "C" {
 hs_mutex* hs_mutex_create(void) { return new hs_mutex{0, 0, 0}; }
@@ -119,7 +120,7 @@ int claim_sleeper(int self, uint32_t deadline) {
 extern "C" void hs_mutex_lock(hs_mutex* m) {
     if (hs_mutex_trylock(m)) return;
     start_timekeeper();
-    int self = GetThreadId(), me = self + 1;
+    int self = ee_tid(), me = self + 1;
     for (;;) {
         if (!__sync_bool_compare_and_swap(&m->waiter, 0, me)) {  // someone else is the registered waiter
             usleep(100);
@@ -318,7 +319,7 @@ constexpr size_t kEeThreadStack = 64 * 1024;  // both towns: deepest use 16 KiB,
 constexpr uint8_t kStackFill = 0xA5;
 constexpr int kMaxStacks = 16;
 constexpr size_t kPaintMargin = 16 * 1024;  // unpainted: below the start, the glue's own frames
-struct EeStack { uint8_t* base; size_t size, painted; };
+struct EeStack { uint8_t* base; size_t size, painted; int tid; };
 EeStack g_stacks[kMaxStacks];
 int g_nStacks;
 int g_mainStack = -1;
@@ -355,6 +356,17 @@ extern "C" void hs_ee_paint_main_stack(void) {
     }
 }
 extern "C" size_t hs_ee_main_stack_deepest(void) { return g_mainDeepest; }
+// The calling thread's kernel id, found by its stack pointer in the stacks painted
+// at each thread's start: GetThreadId is a system call, and every lock, critical
+// section and thread-id check made one (3% of a fight, with the C library's
+// thread-local lookup over it; PORTING_LOG, 2026-12-04). A thread whose stack isn't
+// listed asks the kernel.
+static int ee_tid() {
+    uintptr_t sp = (uintptr_t)__builtin_frame_address(0);
+    for (int i = 0, n = g_nStacks; i < n; i++)
+        if (sp - (uintptr_t)g_stacks[i].base < g_stacks[i].size) return g_stacks[i].tid;
+    return GetThreadId();
+}
 static void paint_own_stack() {
     ee_thread_status_t st;
     if (ReferThreadStatus(GetThreadId(), &st) < 0 || !st.stack || st.stack_size <= 0) return;
@@ -363,7 +375,19 @@ static void paint_own_stack() {
     uint8_t* top = (uint8_t*)&here - kPaintMargin;
     if (top <= base || top > base + st.stack_size || g_nStacks >= kMaxStacks) return;
     memset(base, kStackFill, (size_t)(top - base));
-    g_stacks[g_nStacks++] = {base, (size_t)st.stack_size, (size_t)(top - base)};
+    // A dead thread's stack can be handed to a new one: its entry is reused, emptied
+    // first (size 0 matches nothing) so ee_tid never sees it half written.
+    for (int i = 0; i < g_nStacks; i++)
+        if (base < g_stacks[i].base + g_stacks[i].size && g_stacks[i].base < base + st.stack_size) {
+            g_stacks[i].size = 0;
+            g_stacks[i].base = base;
+            g_stacks[i].painted = (size_t)(top - base);
+            g_stacks[i].tid = GetThreadId();
+            g_stacks[i].size = (size_t)st.stack_size;
+            return;
+        }
+    g_stacks[g_nStacks] = {base, (size_t)st.stack_size, (size_t)(top - base), GetThreadId()};
+    g_nStacks++;
 }
 #endif
 static void* trampoline(void* p) {
@@ -417,11 +441,15 @@ void hs_thread_raise(int native, int levels) {
 }
 #endif
 
+#if !defined(__linux__)
+uint32_t hs_thread_id(void) { return (uint32_t)(ee_tid() + 1) * 4; }  // Windows thread ids are multiples of 4
+#else
 uint32_t hs_thread_id(void) {
     static std::atomic<uint32_t> next{1};
     thread_local uint32_t id = 0;
     if (!id) id = next++ * 4;  // Windows thread ids are multiples of 4
     return id;
 }
+#endif
 
 }  // extern "C"

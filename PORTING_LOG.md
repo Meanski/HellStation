@@ -2829,3 +2829,32 @@ about half what it did.
   own work, a third waiting for the I/O thread to unpack sprite files the main thread
   asked for (`SFileReadFileEx2`), the rest decoding. Next profile with the GS on.
 
+## 2026-12-04 (late): the port's own overhead; and a profiler caveat
+
+In short: three costs of the port's own making are gone (a 64-bit software divide in
+every clock read, a system call in every lock, a stack scan in a memory query on hot
+paths); the benchmark fight is 94.5-97.3 s for 95.9-97.3 and its long frames 28-31 for 32-39.
+
+- **With the ground on the GS, a profile of the benchmark fight is flat**: no single game
+  function over 7%. Of the port's own: `__udivmoddi4` 4.4% (ps2sdk's `clock_gettime` goes
+  through `gettimeofday`, a bus-clock-to-microseconds conversion and an RTC offset, all
+  64-bit divides in software, and `hs_ticks_ms` divided again), `hs_ee_stack_usage` 3.3%
+  (`hs_mem_query` scans every thread's stack, and a dozen overrides call it on hot paths
+  to read `phys_total`), `GetThreadId` 3.1% (every lock and every `hs_thread_id`, the
+  latter through the C library's thread-local lookup).
+- **Fixes**: on the EE `hs_ticks_ms` is `(GetTimerSystemTime() >> 14) / 9` (bus ticks /
+  147,456 with a 32-bit divide, good for 132 hours) and `hs_perf_counter` is the bus tick
+  count at `kBUSCLK` (`backend/posix/files.cpp`; every user divides by
+  `hs_perf_frequency`). The calling thread is found by its stack pointer among the stacks
+  each thread paints at its start (`ee_tid`, `backend/posix/threads.cpp`; the kernel
+  only for a thread not listed; a reused stack's entry is rewritten). The stack scan in
+  `hs_mem_query` runs at most once a second. Town windows still read 40.0 ms a frame.
+- **Measured**: the seeded benchmark 97.3 and 94.5 s (95.9 and 97.3 before); the three
+  are gone from the profile. Smaller than their share of samples suggested.
+- **A caveat about the profiler**: `DrawSolidRectEx` was 5.8% of samples, but tallying
+  its calls showed about 2,000 pixels a frame in the fight (the stamina bar, the
+  mercenary's health bar, a hovered name): a few microseconds. The profiler samples at
+  about 1,000 Hz from timer 1 and the game runs frames on a 40 ms rhythm, so what is drawn
+  at a fixed point of every frame can be sampled far beyond its cost. Small entries in
+  these profiles are not to be trusted; the seeded benchmark is the measure.
+

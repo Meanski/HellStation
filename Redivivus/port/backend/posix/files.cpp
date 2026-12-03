@@ -471,6 +471,19 @@ int hs_dir_list(const char* dir, void (*fn)(void*, const char*, int, int64_t), v
 #ifndef CLOCK_MONOTONIC
 #  define CLOCK_MONOTONIC CLOCK_REALTIME
 #endif
+#if defined(_EE)
+// The EE has no 64-bit divide: ps2sdk's clock_gettime (gettimeofday, the bus clock to
+// microseconds, the RTC offset) did several in software, and the game asks the time
+// constantly: __udivmoddi4 was 4.4% of a fight (PORTING_LOG, 2026-12-04). The bus
+// clock's tick count is read as it is; milliseconds are ticks / 147,456 = (ticks >> 14)
+// / 9, a 32-bit divide, good for the first 132 hours of a session.
+}  // extern "C"
+#include <timer.h>
+extern "C" {
+uint32_t hs_ticks_ms(void) { return (uint32_t)(GetTimerSystemTime() >> 14) / 9u; }
+uint64_t hs_perf_counter(void) { return GetTimerSystemTime(); }
+uint64_t hs_perf_frequency(void) { return kBUSCLK; }
+#else
 uint32_t hs_ticks_ms(void) {
     timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -482,6 +495,7 @@ uint64_t hs_perf_counter(void) {
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 uint64_t hs_perf_frequency(void) { return 1000000000ull; }
+#endif
 void hs_sleep_ms(uint32_t ms) {
     timespec ts{(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
     while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}

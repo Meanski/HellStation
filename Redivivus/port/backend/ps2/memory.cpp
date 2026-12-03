@@ -749,6 +749,19 @@ void hs_mem_query(hs_mem_info* out) {
     // A retail PS2, even when PCSX2's Extended RAM is lending more: the game sizes
     // its sprite, tile and sound caches from this (D2Client UI/Draw.cpp).
     out->phys_total = 32u << 20;
-    hs_ee_stack_usage(&out->stacks, &out->stack_deepest);
+    // The stack scan reads every thread's stack byte by byte: at most once a second.
+    // Overrides call this on hot paths only to ask for phys_total (3.3% of a fight
+    // was this scan; PORTING_LOG, 2026-12-04).
+    static uint32_t s_scanned;
+    static size_t s_stacks, s_deepest;
+    static bool s_once;
+    uint32_t now = hs_ticks_ms();
+    if (!s_once || now - s_scanned >= 1000) {
+        s_once = true;
+        s_scanned = now;
+        hs_ee_stack_usage(&s_stacks, &s_deepest);
+    }
+    out->stacks = s_stacks;
+    out->stack_deepest = s_deepest;
     out->main_stack_deepest = hs_ee_main_stack_deepest();
 }
