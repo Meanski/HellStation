@@ -61,6 +61,11 @@ uint32_t now() {
 constexpr uint64_t kTicksPerMs = 1;
 uint32_t now() { return hs_ticks_ms(); }
 #endif
+// How many decodes, and how many second-cache hits, are done twice and compared at
+// the start of each run. They were 200 and 64 while the shortened clear and the
+// cache were new; every run since 2026-11-19 has passed, and doubled decodes were
+// a large part of the hitches in a session's first fight (PORTING_LOG, 2026-12-04).
+constexpr unsigned kSelfChecks = 8;
 unsigned g_decodes;
 // Which files were decoded since the last line: the most-decoded name says
 // what keeps falling out of the sprite cache.
@@ -207,7 +212,7 @@ HS_CODEC_CC void* CODEC_DecompressAllFrames(uint32_t* pdwCompressedData, D2PoolM
         g_skipFallback++;
         hs_orig_ERRORMANAGER_FReadFile(g_pre.file, pdwCompressedData, (uint32_t)nReadSize, nullptr, nullptr, nullptr, 0);
     }
-    static unsigned checkLimit = 64;
+    static unsigned checkLimit = kSelfChecks;
     if (keyed) {
         HitCtx hit = {pMemory, nullptr, 0};
         uint32_t th = now();
@@ -289,15 +294,25 @@ HS_CODEC_CC void* CODEC_DecompressAllFrames(uint32_t* pdwCompressedData, D2PoolM
         hs_l2_store(key, r, (uint32_t)*pnSize, dirs, (uint32_t)nFrameCount * 4);
         g_l2StoreTicks += (uint32_t)(now() - ts);
     }
+    {   // A decode of 40 ms and up, by name: the single decodes a player feels.
+        static unsigned s_slow;
+        uint32_t us = (uint32_t)((uint64_t)(uint32_t)(now() - t0) * 1000 / kTicksPerMs);
+        if (us >= 40000 && s_slow < 300) {
+            s_slow++;
+            hs_log("slow decode: %s, %u ms, %u KiB in, %u KiB out, %d frames from %d", szFileName ? szFileName : "?",
+                   (unsigned)(us / 1000), (unsigned)(nReadSize >> 10), (unsigned)(pnSize ? *pnSize >> 10 : 0), (int)nFrameCount,
+                   (int)nStartFrame);
+        }
+    }
     g_ticks += (uint32_t)(now() - t0);
     g_inBytes += nReadSize > 0 ? (uint32_t)nReadSize : 0;
     g_outBytes += pnSize ? *pnSize : 0;
     count_name(szFileName);
     // Check the shortened clear (dcc_clear.cpp): decode again with the game's
-    // whole-table clear and compare. Costs a second decode, 200 times.
+    // whole-table clear and compare. Costs a second decode, kSelfChecks times.
     static unsigned checked, differ;
     static uint64_t ticksShort, ticksWhole;
-    if (r && pnSize && checked < 200) {
+    if (r && pnSize && checked < kSelfChecks) {
         size_t n2 = 0;
         hs_dcc_whole_clear = true;
         uint32_t t1 = now();
@@ -308,7 +323,7 @@ HS_CODEC_CC void* CODEC_DecompressAllFrames(uint32_t* pdwCompressedData, D2PoolM
         hs_dcc_whole_clear = false;
         if (!r2 || n2 != *pnSize || memcmp(r, r2, n2)) differ++;
         if (r2) hs_FreeServerMemory(pMemory, r2, (char*)"dcc_timing.cpp", __LINE__, 0);
-        if (++checked == 200 || differ == 1)
+        if (++checked == kSelfChecks || differ == 1)
             hs_log("dcc clear check: %u of %u decodes identical with the whole-table clear; %u us against %u us a decode",
                    checked - differ, checked, (unsigned)(ticksShort * 1000 / kTicksPerMs / checked),
                    (unsigned)(ticksWhole * 1000 / kTicksPerMs / checked));
@@ -351,9 +366,9 @@ HS_CODEC_CC D2AsyncData_Line0x128* STRUCT_AllocAsyncData_Line0x128(D2PoolManager
         bAsync = 0;
     }
     // A synchronous sprite load (the game's whole-direction decode request),
-    // once the first 64 cache hits have been checked against fresh decodes.
+    // once the first cache hits (kSelfChecks) have been checked against fresh decodes.
     if (!bAsync && !pReadBuffer && (int)nReadSize > 0 && pfn == (void*)&hs_SPRITECACHE_DecodeFrameByIndex &&
-        g_l2Checked >= 64 && g_l2Differ == 0 && !g_pre.on) {
+        g_l2Checked >= kSelfChecks && g_l2Differ == 0 && !g_pre.on) {
         uint8_t* celHeader;
         int32_t start, count;
         memcpy(&celHeader, (char*)pCallback + 0x04, sizeof celHeader);
@@ -418,4 +433,11 @@ HS_CODEC_CC int ERRORMANAGER_FReadFile(D2MPQFileStrc* pFileHandle, void* pOutput
 
 // How many sprite decodes so far: the sprite cache's cap watches the rate (d2cmp.cpp).
 extern "C" unsigned hs_dcc_decodes(void) { return g_decodes; }
+// Running totals for the backend's report of long frames: decodes and the time in
+// them, and the time in the second cache's hits and stores, in microseconds.
+extern "C" void hs_dcc_totals(uint32_t* decodes, uint32_t* decodeUs, uint32_t* cacheUs) {
+    *decodes = g_decodes;
+    *decodeUs = (uint32_t)(g_ticks * 1000 / kTicksPerMs);
+    *cacheUs = (uint32_t)((g_l2HitTicks + g_l2StoreTicks) * 1000 / kTicksPerMs);
+}
 

@@ -37,7 +37,12 @@ sprite preloading** (every animation of each monster coming into range, into a 2
 cache): switched off on the PS2 (`overrides/sprite_precache_off.cpp`), the five-act
 route with fights has 4,352 decodes for 22,528 and its worst stretch is 0.16 s a frame
 for 2.9 (PORTING_LOG, 2026-12-03, night, 3). In a storm the decoder is 85% of the CPU, so
-a faster decoder still helps what is left (fights at 110-160 ms a frame in Acts 3-5).
+a faster decoder still helps what is left. **One direction of a sprite a block**
+(the game decodes 4 for monsters, 8 for players, then the other group too): the seeded
+benchmark fight is 108-110 s for 116 (PORTING_LOG, 2026-12-04). `hs.log` now has a line
+for every frame of 80 ms and up saying what was in it (`long frame`), and names decodes
+of 40 ms and up (`slow decode`): use those, not averages, for smoothness. The five-act
+route (`drive.py acts`) barely fights; the benchmark does.
 Parked, the owner undecided: fewer facings and no auras while the cache thrashes.
 
 **2026-12-02 (evening): fights through all five acts in one session.** A sprite with no

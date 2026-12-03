@@ -114,6 +114,8 @@ int hs_video_open(int width, int height, const char*) {
 void hs_video_set_title(const char*) {}
 
 extern "C" void hs_sound_loops_pump(void) __attribute__((weak));  // overrides/sound_stream_long.cpp
+extern "C" void hs_dcc_totals(uint32_t* decodes, uint32_t* decodeUs, uint32_t* cacheUs) __attribute__((weak));  // overrides/dcc_timing.cpp
+extern "C" uint32_t hs_audio_main_append_us(void);  // audio.cpp
 void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, const uint32_t* palette) {
     if (hs_sound_loops_pump) hs_sound_loops_pump();
     if (!g_gs || width != g_frameW || height != g_frameH) hs_video_open(width, height, nullptr);
@@ -179,6 +181,29 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
     last = now;
     if (dt > worst) worst = dt;
     if (dt > 50) slow++;
+    // A long frame, with what was in it: decodes, the second sprite cache, the main
+    // thread's waits on other threads and its own file reads, sound it converted
+    // itself. What is left over is the game's own work and drawing.
+    {
+        static uint32_t pDec, pDecUs, pCacheUs, pAudioUs, hitches;
+        static hs_block_stats pb;
+        static uint32_t pFrame;
+        uint32_t dec = 0, decUs = 0, cacheUs = 0, audioUs = hs_audio_main_append_us();
+        if (hs_dcc_totals) hs_dcc_totals(&dec, &decUs, &cacheUs);
+        hs_block_stats b;
+        hs_block_stats_peek(&b);
+        if (g_frameNo % 250 == 0 || b.waitMs < pb.waitMs) pb = hs_block_stats();  // the counters start over each report
+        if (dt >= 80 && dt < 60000 && hitches < 600 && pFrame) {
+            hitches++;
+            uint32_t d = (decUs - pDecUs) / 1000, c = (cacheUs - pCacheUs) / 1000, w = b.waitMs - pb.waitMs, r = b.readMs - pb.readMs,
+                     a = (audioUs - pAudioUs) / 1000, known = d + c + w + r + a;
+            hs_log("long frame %u: %u ms: %u decodes %u ms, sprite store %u ms, waits %u ms (%u), reads %u ms (%u KiB), sound %u ms, the rest %u ms",
+                   (unsigned)g_frameNo, (unsigned)dt, (unsigned)(dec - pDec), (unsigned)d, (unsigned)c, (unsigned)w,
+                   (unsigned)(b.waits - pb.waits), (unsigned)r, (unsigned)(b.readKiB - pb.readKiB), (unsigned)a,
+                   (unsigned)(dt > known ? dt - known : 0));
+        }
+        pDec = dec; pDecUs = decUs; pCacheUs = cacheUs; pAudioUs = audioUs; pb = b; pFrame = g_frameNo + 1;
+    }
     if (++g_frameNo % 250 == 0) {
         uint32_t avg10 = windowStart ? (now - windowStart) * 10 / 250 : 0;  // tenths of a ms
         hs_log("frame %u: avg %u.%u ms, worst gap %u ms, %u frames over 50 ms", (unsigned)g_frameNo,

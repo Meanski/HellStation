@@ -95,6 +95,7 @@ void hs_block_note(int kind, uint32_t ms, uint32_t n);  // kind 0 read (n bytes)
 void hs_block_note_site(void* ra, uint32_t ms);         // a main-thread wait, by call site
 void hs_block_sites_report(void);                       // logs the top sites and starts over
 void hs_block_stats_take(hs_block_stats* out);          // and reset
+void hs_block_stats_peek(hs_block_stats* out);          // without resetting
 int64_t  hs_time_now(void);           // seconds since 1970, UTC
 
 // ---- Threads and synchronisation --------------------------------------------

@@ -2694,3 +2694,46 @@ off the client's preloading of sprites it isn't drawing.
 - **Next lead**: in Act 5's field `poisonNova` is 94-157 of every 256 decodes. A nova is a
   ring of missiles, each its own direction and so its own decoded block.
 
+## 2026-12-04: one direction a block; what a long frame is made of
+
+In short: the seeded benchmark fight takes 108-110 s for 116 and its slow decodes fall from
+42 to 6, by decoding and caching one direction of a sprite at a time where the game does
+4 (monsters) or 8 (players).
+
+- **A report of each long frame** (`long frame N: ...` in `hs.log`, `backend/ps2/video.cpp`):
+  every frame of 80 ms or more, with the decodes in it and their time, the second sprite
+  cache, the main thread's waits and reads, the sound it converted itself, and the rest.
+  The average fight frame was already 40-45 ms against the game's 40 ms cap; what the
+  owner sees as "not smooth" is these. And `slow decode: <file>` names each decode of
+  40 ms and up.
+- **The self-checks were still on.** The first 200 decodes of every run were done twice
+  (the shortened clear against the whole one, 2026-11-19) and the first 64 hits on the
+  second cache were decoded anyway, which also kept "loads answered without reading the
+  archive" off until then. Every run since has passed. Now 8 of each (`kSelfChecks`).
+  The benchmark has 250-770 decodes, so most of its decodes had been doubled.
+- **Four directions at a time, then the other four.** The slow decodes were all
+  "4 frames from 0" then "4 frames from 4": `GFXHASH_CalcDirectionIndex` gives the
+  number of directions that go into one cache block, 4 for a monster with 8 directions
+  and 8 for a player, and after loading one group `SPRITECACHE_LoadSpriteWithConversion`
+  loads the other (`nFrameStep > 1`). One Wendigo facing one way: all 8 directions
+  decoded. Its death was two decodes of 172 ms and 770 KiB of the 2.5 MB cache, and
+  the death block was decoded five times in a row in one run.
+- **One direction a block** (`overrides/gfxhash_null.cpp`, which already replaced that
+  function for a null read): on a small-RAM target the divisor is 1, as the game itself
+  uses for monsters with 16 or 32 directions and for a dead player, so every path that
+  reads a block already handles it; the second-group load doesn't happen.
+- **Measured, the seeded benchmark fight** (two runs each): 115.9 and 115.4 s with the
+  self-checks cut; 110.0 and 108.1 s with one direction a block (129 two days ago; 108.7
+  was "sound off" then). Decodes of 40 ms and up: 44 and 42, then 7 and 6. All decoding in
+  a run: about 2.0 s for 768 decodes (2.6 ms each; it was 13-15 ms each). Worst gap in a
+  window: mostly 90-200 ms (250-1,100).
+- **The route through all five acts**: 1,792 decodes and 5.7 s of decoding (4,352 and
+  72 s the day before), 407 s in frames (524), no window over 100 ms a frame (three), no
+  halt. **But that route barely fights** (the owner, watching): the driver teleports
+  toward monsters and landed 0-2 attacks a run, in this run and in the earlier ones this
+  log calls "with fights". Like for like, but it is a test of walking into packs, not of
+  combat. The driver needs to engage in every act.
+- **What is left in a long frame**: the ordinary frame already takes 38-40 ms of the
+  40; a unit turning is 9 small decodes (10 ms) and 9 reads' worth of waiting (25-50 ms
+  in all); a sound's first play is 17-40 ms on the main thread.
+

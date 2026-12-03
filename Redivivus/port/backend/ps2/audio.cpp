@@ -552,6 +552,7 @@ namespace {
 // thread streams sound from there). Logged with the audio report.
 struct AppendCost { uint64_t encode, write, total; uint32_t calls, frames, longestMs; };
 AppendCost g_appendCost[2];
+uint64_t g_mainAppendTicks;  // never reset: for the report of long frames
 uint64_t g_encodeTicks, g_writeTicks;
 void poll(bool force) {
     uint32_t now = hs_ticks_ms();
@@ -1053,6 +1054,7 @@ void hs_audio_voice_reset(int id) {
     audio_unlock();
 }
 
+extern "C" uint32_t hs_audio_main_append_us(void) { return (uint32_t)(g_mainAppendTicks * 1000000 / hs_perf_frequency()); }
 extern "C" volatile int hs_sprite_main_thread;
 void hs_audio_voice_append(int id, const int16_t* frames, uint32_t count) {
     struct Timed {
@@ -1062,6 +1064,7 @@ void hs_audio_voice_append(int id, const int16_t* frames, uint32_t count) {
             AppendCost& c = g_appendCost[hs_sprite_main_thread == (int)hs_thread_id() ? 0 : 1];
             uint64_t dt = hs_perf_counter() - t0;
             c.total += dt;
+            if (&c == &g_appendCost[0]) g_mainAppendTicks += dt;
             c.encode += g_encodeTicks - e0;
             c.write += g_writeTicks - w0;
             c.calls++;

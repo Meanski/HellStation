@@ -36,6 +36,7 @@ void hs_block_note(int kind, uint32_t ms, uint32_t n) {
         default: g_stats.sleepMs += ms; g_stats.sleeps++; break;
     }
 }
+void hs_block_stats_peek(hs_block_stats* out) { *out = g_stats; }
 void hs_block_stats_take(hs_block_stats* out) {
     *out = g_stats;
     g_stats = hs_block_stats();
