@@ -691,6 +691,16 @@ extern "C" int hs_heap_room(size_t* freeBytes, size_t* largest) {
     return 1;
 }
 
+// Whether the block held for an act's big loads would take a request of n bytes
+// (one of kHoldRelease or more releases it and lands in it). For the sprite arena
+// (overrides/fog_exact_alloc.cpp), whose big files otherwise never ask the heap
+// and so never got the block held for them.
+extern "C" int hs_heap_holds_for(size_t n) {
+    Locked l;
+    init();
+    return g_hold && n >= kHoldRelease && from_payload(g_hold)->size() >= block_size(n);
+}
+
 extern "C" // Set aside n bytes at the top of the heap for up to ms milliseconds, for the
 // big loads of an act just changed to (overrides/act_change_flush.cpp).
 // Up to n bytes: the largest free block, if smaller, is held whole. Quietly:

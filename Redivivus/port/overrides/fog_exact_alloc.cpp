@@ -57,6 +57,7 @@ HS_FOG_CC void* hs_orig_AllocAndLoad(D2PoolManagerStrc*, char*, uint32_t*, char*
 }
 
 extern "C" int hs_sprite_make_room(int line) __attribute__((weak));
+extern "C" int hs_heap_holds_for(size_t n) __attribute__((weak));  // backend/ps2/memory.cpp
 extern "C" int hs_gs_enabled(void) __attribute__((weak));  // backend/ps2/video.cpp
 #ifndef HS_GS_TILE_MEMORY_TO_SPRITES_KIB  // sprite_cache_cap.cpp has the why
 #  define HS_GS_TILE_MEMORY_TO_SPRITES_KIB 0
@@ -415,11 +416,17 @@ bool sprite_window_evict(size_t bytes, bool anyAge) {
 Hdr* raw_alloc(size_t n) {
     if (Arena* a = g_next) {
         g_next = nullptr;
-        Hdr* h = (Hdr*)arena_alloc(*a, sizeof(Hdr) + n);
+        // A whole file the heap holds a block for goes there, not to the arena: after
+        // an act change the heap sets its largest piece aside for the act's big files
+        // (Tyrael's wings in Act 4's town: 789 and 825 KiB, drawn every frame). In the
+        // arena the two evicted each other every frame for the 90 s the block sat
+        // unused: 383 ms frames (PORTING_LOG, 2026-12-03, night).
+        bool toHold = a == &g_sprite && &hs_heap_holds_for && hs_heap_holds_for(sizeof(Hdr) + n);
+        Hdr* h = toHold ? nullptr : (Hdr*)arena_alloc(*a, sizeof(Hdr) + n);
         // A decoded sprite the arena has no room for. With the heap roomy it goes there
         // (the cache may hold more than the arena while there is memory to spare);
         // otherwise the cache's oldest sprites make room for it here (d2cmp.cpp).
-        if (!h && a == &g_sprite && &hs_sprite_make_room && !heap_roomy(n)) {
+        if (!h && a == &g_sprite && &hs_sprite_make_room && !toHold && !heap_roomy(n)) {
             // Room made where it is cheapest; then, if that can't be done (owners not
             // known), the cache's oldest entries, a few; then the heap.
             for (int round = 0; round < 4 && !h; round++) {
@@ -429,7 +436,7 @@ Hdr* raw_alloc(size_t n) {
             // Nothing old enough to go: the heap, if it can hold the block; only when it
             // can't, sprites that are on screen.
             size_t freeBytes = 0, largest = 0;
-            bool heapCan = hs_heap_room(&freeBytes, &largest) && largest >= sizeof(Hdr) + n + (64u << 10);
+            bool heapCan = &hs_heap_room && hs_heap_room(&freeBytes, &largest) && largest >= sizeof(Hdr) + n + (64u << 10);
             for (int round = 0; round < 4 && !h && !heapCan; round++) {
                 if (!sprite_window_evict(sizeof(Hdr) + n, true)) break;
                 h = (Hdr*)arena_alloc(*a, sizeof(Hdr) + n);

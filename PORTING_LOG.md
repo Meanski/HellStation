@@ -2599,3 +2599,36 @@ loop it, instead of reading, unpacking and converting it again on every pass.
   fill of the buffer at each stream start (read and unpacked, then dropped), and
   whole-buffer fills of sounds on their first play (20 ms each on the main thread).
 
+## 2026-12-03 (night, 2): Act 4's town was a routing fault, not a capacity problem
+
+In short: arriving in Act 4's town is 54 ms a frame for 383, then a steady 40, because
+Tyrael's two wing files now go to the heap block that was being held for them all along.
+
+- **What it was.** After an act change the heap sets its largest free piece aside for the
+  act's big files (`hs_heap_hold_big`, 2026-11-27: 1.4-1.6 MB, for 90 s or until a request
+  of 700 KiB or more, which lands in it). That was written when sprite files came from
+  malloc. Since the sprite arena, a sprite file asks the arena first and, finding it
+  full, evicts there; it never asks malloc, so the held block was never released to it.
+  And while a block is held `hs_heap_room` answers "no room", so the arena's "try the
+  heap" step was off too. Tyrael's right and left wings (`TYRAlitNUhth.dc6` 789 KiB,
+  `TYLAlitNUhth.dc6` 825 KiB: DC6 files drawn as read, every frame) then evicted each
+  other in a 2,560 KiB arena for the 90 s the block sat unused: 96 loads of the three
+  files on the five-act route. (Temporary logging of each big request showed it: "arena
+  full ... heap free 0", freed "by window, any age", again and again.)
+- **The fix** (`backend/ps2/memory.cpp` `hs_heap_holds_for`, `overrides/fog_exact_alloc.cpp`):
+  a sprite-arena request the held block would take goes straight to malloc, which
+  releases the block to it. The first wing lands there; the second and the 162 KiB body
+  stay in the arena, where nothing their size competes any more.
+- **Measured**: town to town to Act 4, the arrival window 53.8 ms a frame (was 383.4),
+  then 40.0-40.5; the three files load 5 times on the five-act route with fights (was 96);
+  the route reaches Act 5's field without a halt.
+- **Also found, by the Linux sweep**: `raw_alloc` called the PS2 heap's `hs_heap_room`
+  without checking the weak symbol, so the Linux builds crashed entering a game since
+  the eviction work of 2026-12-02 (a call through null; no sweep had run on it). Guarded.
+- **A lesson about stale builds**: the first test of the fix measured nothing because
+  `memory.cpp` hadn't been recompiled (Docker served the old file, gotcha 6). `nm` on the
+  ELF for the new symbol is the check.
+- **Still slow: the fight in Act 4's field** (City of the Damned, finger mages and trapped
+  souls): 2.4-2.9 s a frame for two windows, 1,868 decodes in 48 frames at the cap. Before
+  this change the same stretch was 3.3 s a frame, so it is its own problem: next.
+

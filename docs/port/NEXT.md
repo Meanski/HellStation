@@ -30,8 +30,10 @@ work itself, continuous streams of music and ambience unpacked and encoded again
 SPU2. Looping ambience is now kept whole in SPU2 memory and looped by the hardware
 (PORTING_LOG, 2026-12-03, night): the benchmark fight is 119 s for 129. **It needs a
 listen** (the loop seam). What is left of sound's cost is mostly the music stream. Side
-job: cold data out of RAM (string tables 1.2 MB, raw tables 2.1 MB). Act 4's town needs
-Tyrael's 1.8 MB of files somewhere other than the sprite arena.
+job: cold data out of RAM (string tables 1.2 MB, raw tables 2.1 MB). Act 4's town is
+fixed (Tyrael's wing files now get the heap block held for them: 54 ms a frame on arrival
+for 383; PORTING_LOG, 2026-12-03, night, 2). The worst thing left is the fight in Act 4's
+field: 2-3 s a frame for a while, a decode storm.
 Parked, the owner undecided: fewer facings and no auras while the cache thrashes.
 
 **2026-12-02 (evening): fights through all five acts in one session.** A sprite with no
