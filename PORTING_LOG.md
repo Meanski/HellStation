@@ -2686,4 +2686,11 @@ off the client's preloading of sprites it isn't drawing.
 - **The price**: a monster's first attack, or first death, decodes then (13-25 ms) where
   a PC would have had it ready.
 - **Left**: three windows at 110-160 ms a frame (fights in Act 3's and Act 4-5's fields).
+- **The Linux sanitizer sweep on all of today's changes** (`ACTS=1 tools/port/sanitize-sweep.sh 2`,
+  the UBSan build at 32 MB): nine arrivals, every act's town and field, no sanitizer
+  report and no fault. The first sweep since the eviction work of 2026-12-02 (the Linux
+  builds crashed entering a game until the guard above). Thin on fighting: the driver
+  landed 2 attacks at that build's speed.
+- **Next lead**: in Act 5's field `poisonNova` is 94-157 of every 256 decodes. A nova is a
+  ring of missiles, each its own direction and so its own decoded block.
 
