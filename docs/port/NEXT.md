@@ -32,8 +32,12 @@ SPU2. Looping ambience is now kept whole in SPU2 memory and looped by the hardwa
 listen** (the loop seam). What is left of sound's cost is mostly the music stream. Side
 job: cold data out of RAM (string tables 1.2 MB, raw tables 2.1 MB). Act 4's town is
 fixed (Tyrael's wing files now get the heap block held for them: 54 ms a frame on arrival
-for 383; PORTING_LOG, 2026-12-03, night, 2). The worst thing left is the fight in Act 4's
-field: 2-3 s a frame for a while, a decode storm.
+for 383; PORTING_LOG, 2026-12-03, night, 2). **The decode storms were the client's
+sprite preloading** (every animation of each monster coming into range, into a 2.5 MB
+cache): switched off on the PS2 (`overrides/sprite_precache_off.cpp`), the five-act
+route with fights has 4,352 decodes for 22,528 and its worst stretch is 0.16 s a frame
+for 2.9 (PORTING_LOG, 2026-12-03, night, 3). In a storm the decoder is 85% of the CPU, so
+a faster decoder still helps what is left (fights at 110-160 ms a frame in Acts 3-5).
 Parked, the owner undecided: fewer facings and no auras while the cache thrashes.
 
 **2026-12-02 (evening): fights through all five acts in one session.** A sprite with no

@@ -85,6 +85,8 @@ set(HS_PORT_OVERRIDES
     # The sprite cache's control block, for emptying it at an act change (overrides/act_change_flush.cpp).
     "D2CMP|-|_ZL24D2GfxMemoryStrc_0089db60=hs_D2CMP_GfxMemory,_ZL15gSpriteCacheLru=hs_D2CMP_gSpriteCacheLru"
     "D2Client|-|_ZL24gnSoundBufferBytesLoaded=hs_D2Client_gnSoundBufferBytesLoaded"
+    # The players' sprite-preload status table, marked loaded (overrides/sprite_precache_off.cpp).
+    "D2Client|-|_ZL23gaSpriteLoadStatusTable=hs_D2Client_gaSpriteLoadStatusTable"
     "Storm|-|_ZN5Storm6Source4SMemL29SMemCalculateAllocationLayoutEjPiS2_S2_S2_=hs_Storm_SMemCalculateAllocationLayout,_ZL11DebugMemory=hs_Storm_DebugMemory,_ZL13ProtectMemory=hs_Storm_ProtectMemory"
     "D2CMP|_ZN5D2CMP3SRC8LRUCache15LRUCACHE_UnlinkEP18D2LRUCacheNodeStrcP14D2LRUCacheStrc|_ZN5D2CMP3SRC8LRUCacheL18LRUCACHE_PopOldestEP14D2LRUCacheStrc=hs_D2CMP_LRUCACHE_PopOldest"
     "Storm|-|_ZN5Storm6Source5SFileL21SFILE_SearchHashTableEP13D2ArchiveStrcscPc=hs_Storm_SFILE_SearchHashTable,_ZN5Storm6Source5SFileL10SFILE_HashEiPc=hs_Storm_SFILE_Hash"
@@ -145,6 +147,9 @@ set(HS_PORT_WRAPS
     "D2Client|Source/D2Client/Sound/SoundHdr.cpp|_ZN8D2Client5Sound8SoundHdr22SOUNDHDR_LoadSoundFileEiii"
     # Not a definition: Codec.cpp's calls to memset (overrides/dcc_clear.cpp).
     "D2CMP|Source/D2CMP/SRC/Codec.cpp|memset"
+    # No sprite preloading on a small-RAM target (overrides/sprite_precache_off.cpp).
+    "D2Client|Source/D2Client/Engine/Gfx.cpp|_ZN8D2Client6Engine3Gfx17GFX_InitCofSystemEi"
+    "D2Client|Source/D2Client/Engine/Gfx.cpp|_ZN8D2Client6Engine3Gfx27ANIM_ResetMonsterFrameCacheEP10D2UnitStrc"
     # A long warp of the player empties the caches as an act change does (overrides/act_change_flush.cpp).
     "D2Client|Source/D2Client/UNIT/CUnit.cpp|_ZN8D2Client4UNIT5CUnit29CLIENT_TeleportUnitToPositionEP10D2UnitStrciii"
     # Which rooms hold tile libraries, so unused ones can go at an act change (overrides/tile_library_trim.cpp).

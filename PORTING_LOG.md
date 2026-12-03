@@ -2632,3 +2632,58 @@ Tyrael's two wing files now go to the heap block that was being held for them al
   souls): 2.4-2.9 s a frame for two windows, 1,868 decodes in 48 frames at the cap. Before
   this change the same stretch was 3.3 s a frame, so it is its own problem: next.
 
+## 2026-12-03 (night, 3): the decode storms were the client's sprite preloading
+
+In short: the five-act route with fights spends 524 s in frames for 1,721, with 4,352
+sprite decodes for 22,528, and its worst stretch is 0.16 s a frame for 2.9, by switching
+off the client's preloading of sprites it isn't drawing.
+
+- **The symptom**: Act 4's field (finger mages and trapped souls), 2.4-2.9 s a frame for
+  500 frames; 1,868 decodes in 48 frames; half of all decodes were five files,
+  `FRS1lit{DT,NU,WL,A1,S1}hth` (the finger mage's glow layer in five animation modes,
+  about 250 KiB decoded each), and the frame check kept reporting blocks "freed during
+  their load".
+- **A profile of a storm** (`build-ps2-osprof`, the same fight): the DCC decoder is about
+  85% of the CPU there (`CODEC_DecodeFramePixels` 24.5%, `CODEC_EncodeRLE` 17%,
+  `CODEC_DecompressAllFrames` 19%, `CODEC_AdvanceFrameIterator` 9%, `DecompressFrameData`
+  8%, `ReadBits` 5%). In the Act 1 benchmark fight it was 1.3% (same day): both are true.
+  The code is direct enough that a rewrite would be worth perhaps 2x, which doesn't cure
+  39 decodes a frame. The question was who asks for them.
+- **Who asks** (a backtrace logged when 8 decodes fall within 100 ms):
+  `NET_D2GS_CLIENT_Incoming0xAC` (a monster comes into range) ->
+  `ANIM_ResetMonsterFrameCache` -> `GFX_PrecacheMonsterModeSprites` ->
+  `GFX_AsyncLoadMonsterSprites` -> `GFX_AsyncLoadUnitSprites` -> `GFX_LoadCompositCof` ->
+  `SPRITECACHE_GetOrLoadSprite`. The client preloads every animation mode a monster has
+  (up to 15: `gaMonsterModePrecacheEntries`), every layer, in the direction it faces, when
+  it arrives; and a throttled sweep of the rooms round the player
+  (`Gfx_UpdateNearbyUnitGfx`) does it again for every monster there and for eight of
+  the player's modes. On a PC these are background loads into an 8 MB cache. Here they
+  are decodes on the game's thread (2026-12-02) into 2.5 MB: each arrival evicted what was
+  on screen for sprites nobody was looking at, and the next frame's drawing evicted
+  those. Not a working set too big for the cache: a cache fed things it didn't need.
+- **The fix** (`overrides/sprite_precache_off.cpp`): the preloads skip a mode whose status
+  says "loaded". On a small-RAM target both status tables (monsters by class, players by
+  class) are filled with "loaded" when `GFX_InitCofSystem` makes them, and
+  `ANIM_ResetMonsterFrameCache`, which clears a monster's entry and starts its preload,
+  does nothing. A sprite loads when it is first drawn. The two preload counts couldn't be
+  zeroed instead: the compiler folded those statics into the code.
+- **Facings**: the monsters' table is also why an 8-direction monster is drawn with 4
+  facings until its preload is done (`GFXUTIL_GetNumDirectionsForUnit`): Blizzard's own
+  fallback while sprites stream in. "Loaded" throughout keeps all 8.
+- **Measured**, town to town with two rounds of fighting in each act's field, retail heap:
+
+  | | before | after |
+  |-|-|-|
+  | decodes | 22,528 | 4,352 |
+  | time decoding | 1,148 s | 72 s |
+  | time in frames (38 and 41 windows of 250) | 1,721 s | 524 s |
+  | worst window, a frame | 2,909 ms | 163 ms |
+  | windows over 100 ms a frame | 2 (2.9 and 2.4 s) | 3 (146, 163, 109 ms) |
+
+  All nine arrivals, no halt. The seeded Act 1 benchmark fight: 116.6 and 116.4 s (119
+  before: no preload storm in it to remove). After the fix the bursts of decodes that are
+  left all come from drawing (`GFX_DrawUnitComponents`, `DrawUnitShadows`).
+- **The price**: a monster's first attack, or first death, decodes then (13-25 ms) where
+  a PC would have had it ready.
+- **Left**: three windows at 110-160 ms a frame (fights in Act 3's and Act 4-5's fields).
+
