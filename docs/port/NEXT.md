@@ -8,6 +8,17 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-05 (later): measured on the console, a fight is short of data, not CPU.**
+`stick-test` (a file beside the ELF) timed the owner's stick: a read at a new place is
+about 12 ms + 1.35 ms a KiB aligned (30-40% more unaligned), 725 KB/s in a row; the
+`slow-stick` bench's whole-file reads follow that now. A profile of a fight on the
+console (`build-ps2-osprof`, `tools/port/prof-report.py`): the EE idle 53% of the time,
+no function over 3.5%, the loader reading 354 whole files (5.3 MB) in 250 frames into a
+608 KiB ring. Aligned whole-file reads: 66 ms a file (was 84); the owner felt no
+difference. One facing at a time and Storm's read budget off: measured, no gain
+(PORTING_LOG, 2026-12-05 (later)). Open: 24 ms of each file's read unexplained; the
+owner to decide between fewer facings, a faster medium, or living with it.
+
 **2026-12-05: four console runs; better than it was, still stuttery; the stick is the bound.**
 Background sprite loads work on the console (no crash in four runs). The owner: "way
 better than originally", hard to engage monsters, town still stuttery. The retail heap

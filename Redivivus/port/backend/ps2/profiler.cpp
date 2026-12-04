@@ -12,6 +12,7 @@
 // the addresses offline:
 //   tools/port/ps2.sh mips64r5900el-ps2-elf-addr2line -f -C -e build-ps2/d2.elf ADDR...
 #if defined(HS_PROFILE)
+#include <fcntl.h>
 #include <unistd.h>
 #include <kernel.h>
 #include <timer.h>
@@ -86,6 +87,10 @@ int on_timer(int, void*, void* addr) {
 }
 }  // namespace
 
+#if !defined(HS_PROFILE_MEM)
+#  define __real_memcpy memcpy
+#  define __real_memset memset
+#else
 extern "C" void* __real_memcpy(void*, const void*, size_t);
 extern "C" void* __wrap_memcpy(void* d, const void* s, size_t n) {
     uint32_t ra = (uint32_t)(uintptr_t)__builtin_return_address(0);
@@ -101,6 +106,7 @@ extern "C" void* __wrap_memset(void* d, int c, size_t n) {
     count_caller(g_setters, kSetters, (uint32_t)(uintptr_t)__builtin_return_address(0), n);
     return __real_memset(d, c, n);
 }
+#endif
 
 // A stall watchdog: when no frame has been presented for 4 s, report the
 // samples anyway (the per-250-frames report never comes in a hang). It runs
@@ -169,6 +175,21 @@ void hs_prof_report(unsigned frame) {
     EIntr();
     hs_log("prof f%u: %u samples, %u outside the text, %u dropped", frame, (unsigned)total, (unsigned)outside,
            (unsigned)dropped);
+    // Every bucket, to a file beside the ELF when there is a host (the log has room for
+    // the busiest 24 only): records of frame, samples, outside, count, then count pairs
+    // of address and samples. tools/port/prof-report.py names the functions.
+    {
+        static uint32_t out[4 + 2 * kSlots];
+        uint32_t n = 0;
+        for (unsigned i = 0; i < kSlots; i++)
+            if (copy[i].count) { out[4 + 2 * n] = copy[i].bucket << 4; out[5 + 2 * n] = copy[i].count; n++; }
+        out[0] = frame; out[1] = total; out[2] = outside; out[3] = n;
+        int fd = open("host:prof.bin", O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd >= 0) {
+            write(fd, out, (4 + 2 * n) * 4);
+            close(fd);
+        }
+    }
     for (int n = 0; n < 24; n++) {
         unsigned best = 0;
         for (unsigned i = 1; i < kSlots; i++)

@@ -26,6 +26,8 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <malloc.h>
+#define lseek64 lseek  // newlib: off_t is 64-bit here
 
 // Every log line also lands in this ring, so a crash before main() (file I/O
 // isn't up during static construction) or a hang can be read back out of
@@ -285,7 +287,67 @@ static void boot_trace(const char* fmt, ...) {
 }
 
 extern "C" bool hs_ps2_usb_mount(const char* dir);  // usb.cpp
+
+// What a read from the data's device costs, by size and alignment (a file stick-test
+// beside the ELF): 8 reads each at places spread through d2data.mpq, straight to the
+// driver, no windows. The one-transfer file reads (files.cpp hs_file_span) came to
+// 56 ms for 13 KiB on the console where a 16 KiB window fill is 26 ms (2026-12-05).
+static void stick_test(void) {
+    char path[300];
+    snprintf(path, sizeof path, "%s/d2data.mpq", hs_data_dir());
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) { hs_log("stick test: can't open %s", path); return; }
+    int64_t size = lseek64(fd, 0, SEEK_END);
+    uint8_t* base = (uint8_t*)memalign(64, (256u << 10) + 64);
+    if (size <= (1 << 20) || !base) { hs_log("stick test: no file or no memory"); close(fd); return; }
+    hs_log("stick test: %s, %u KiB", path, (unsigned)(size >> 10));
+    static const uint32_t sizes[] = {512, 2048, 4096, 8192, 13000, 16384, 32768, 65536};
+    struct Case { const char* name; uint32_t offAlign, offAdd, bufAdd; };
+    static const Case cases[] = {
+        {"offset on 16 KiB, buffer aligned", 16384, 0, 0}, {"offset on 2 KiB, buffer aligned", 2048, 0, 0},
+        {"offset on 512, buffer aligned", 512, 0, 0},      {"offset odd, buffer aligned", 512, 137, 0},
+        {"offset on 16 KiB, buffer +4", 16384, 0, 4},      {"offset odd, buffer +4", 512, 137, 4},
+    };
+    uint32_t seed = 12345;
+    for (const Case& c : cases) {
+        char line[256];
+        int at = snprintf(line, sizeof line, "stick test: %s:", c.name);
+        for (uint32_t n : sizes) {
+            uint32_t ms = 0, worst = 0;
+            for (int i = 0; i < 8; i++) {
+                seed = seed * 1103515245u + 12345u;
+                int64_t pos = (int64_t)((uint64_t)(seed >> 4) % (uint64_t)(size - (1 << 20)));
+                pos = pos / c.offAlign * c.offAlign + c.offAdd;
+                uint32_t t0 = hs_ticks_ms();
+                lseek64(fd, pos, SEEK_SET);
+                uint32_t got = 0;
+                while (got < n) {
+                    int r = read(fd, base + c.bufAdd + got, n - got);
+                    if (r <= 0) break;
+                    got += (uint32_t)r;
+                }
+                uint32_t t = hs_ticks_ms() - t0;
+                ms += t;
+                if (t > worst) worst = t;
+            }
+            at += snprintf(line + at, sizeof line - at, " %uK %u (%u)", (unsigned)(n >> 10), (unsigned)(ms / 8), (unsigned)worst);
+        }
+        hs_log("%s  [ms a read, mean (worst)]", line);
+    }
+    // In a row, no seek between: 16 reads of 16 KiB, then 256 KiB in one.
+    lseek64(fd, 64 << 20, SEEK_SET);
+    uint32_t t0 = hs_ticks_ms();
+    for (int i = 0; i < 16; i++) read(fd, base, 16384);
+    uint32_t t1 = hs_ticks_ms();
+    uint32_t got = 0;
+    while (got < (256u << 10)) { int r = read(fd, base + got, (256u << 10) - got); if (r <= 0) break; got += (uint32_t)r; }
+    uint32_t t2 = hs_ticks_ms();
+    hs_log("stick test: in a row, 16 x 16 KiB %u ms; 256 KiB in one read %u ms", (unsigned)(t1 - t0), (unsigned)(t2 - t1));
+    free(base);
+    close(fd);
+}
 extern "C" void hs_ps2_usb_check(const char* dir);
+extern "C" int hs_storm_budget_kept;
 extern "C" int hs_keep_background_sprite_loads, hs_sync_sprite_loads, hs_read_trace, hs_sprite_async_off, hs_slow_stick_ms;
 extern "C" int hs_gs_renderer, hs_gs_menus;  // video.cpp
 int main(int argc, char** argv) {
@@ -400,6 +462,10 @@ int main(int argc, char** argv) {
         if (fd >= 0) { close(fd); hs_keep_background_sprite_loads = 1; hs_log("test: background sprite loads kept (sprite-async)"); }
         fd = open("host:sprite-wait", O_RDONLY);  // overrides/sprite_async.cpp
         if (fd >= 0) { close(fd); hs_sprite_async_off = 1; hs_log("test: sprites loaded when first drawn, the frame waiting (sprite-wait)"); }
+        fd = open("host:storm-budget", O_RDONLY);  // overrides/storm_stream_pace.cpp
+        if (fd >= 0) { close(fd); hs_storm_budget_kept = 1; hs_log("test: Storm's read budget kept (storm-budget)"); }
+        fd = open("host:stick-test", O_RDONLY);
+        if (fd >= 0) { close(fd); stick_test(); }
         fd = open("host:slow-stick", O_RDONLY);  // backend/posix/files.cpp
         if (fd >= 0) { close(fd); hs_slow_stick_ms = 26; hs_log("test: archives read at a USB stick's speed, 26 ms for 16 KiB (slow-stick)"); }
         fd = open("host:net-data", O_RDONLY);

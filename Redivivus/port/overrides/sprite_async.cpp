@@ -92,7 +92,7 @@ HS_SC int hs_D2CMP_SPRITECACHE_LoadDC6(char* szName, D2GfxDataStrc* pGfxData, ch
 HS_SC D2CelFileCacheEntryStrc* hs_D2CMP_SPRITECACHE_LoadDCC(char* szPath, char* szName, D2GfxDataStrc* pGfxData);
 extern uint8_t hs_D2CMP_gaGfxHashTable[];
 extern uint8_t gaCelDataHashTable[];
-void hs_file_span(int64_t arcSize, int64_t start, uint32_t bytes) __attribute__((weak));  // backend/posix/files.cpp
+void hs_file_span(int64_t arcSize, int64_t start, uint32_t bytes, int each) __attribute__((weak));  // backend/posix/files.cpp
 }
 
 namespace {
@@ -111,11 +111,16 @@ struct Job {
     uint32_t sum, at;    // of those bytes; where they are in the IOP's ring
     bool lost;           // written over there
     int pinned;      // being copied from
-    char path[120];
+    char path[88];
 };
-constexpr int kJobs = 96;
+constexpr int kJobs = 320;  // with the IOP's ring each is one facing of one sprite: a fight has hundreds
 constexpr uint32_t kBudget = 512u << 10;    // bytes held
 constexpr uint32_t kWholeMax = 64u << 10;   // a file up to this size is read whole
+// With the IOP's ring (a USB boot): the same. One facing at a time (4 KiB here) was
+// tried: 13-17 ms a read on the console's stick against 31-35 for a whole 13-16 KiB
+// file (stick-test, 2026-12-05), and eight times as many fit the ring; but units turn,
+// and the bench route that reads 105 whole files read 820 facings (PORTING_LOG).
+constexpr uint32_t kIopWholeMax = kWholeMax;
 constexpr uint32_t kHeaderBytes = 15 + 32 * 4;  // a DCC's header and its direction table at most
 // A finished read nobody has asked about for 60 s is dropped; sooner when room is needed
 // (the one longest unasked-for, past 1 s).
@@ -125,6 +130,7 @@ hs_mutex* g_lock;
 hs_cond* g_wake;
 uint32_t g_seq, g_frame, g_bytes;
 // counters for the frame log
+uint32_t g_msOpen, g_msRead, g_msStore, g_msQueued;
 uint32_t g_deferred, g_queued, g_fed, g_fedHeaders, g_dropped, g_full, g_failed, g_readMs, g_readBytes, g_waitFrames, g_heapShort, g_ranges;
 
 uint32_t fnv(const char* s) {
@@ -156,7 +162,8 @@ uint32_t sum_of(const uint8_t* p, uint32_t n) {
 }
 void iop_key(const Job& j, uint32_t key[8]) {
     key[0] = j.hash; key[1] = 0x454c4946; key[2] = j.got; key[3] = j.sum;
-    key[4] = key[5] = key[6] = key[7] = 0;
+    key[4] = j.offset;
+    key[5] = key[6] = key[7] = 0;
 }
 bool iop_gone(const Job& j) { return j.lost; }
 
@@ -252,14 +259,15 @@ void loader(void*) {
         bool room = true, heapShort = false, full = false, toIop = false;
         D2MPQFileStrc* file = nullptr;
         hs_OpenD2File(job->path, &file);
+        uint32_t tOpen = hs_ticks_ms(), tRead = tOpen;
         if (file) {
             if (job->whole) {
                 size = hs_SizeD2File(file, nullptr);
-                full = size <= kWholeMax;
+                full = size <= (g_iopPool ? kIopWholeMax : kWholeMax);
                 if (!full) size = kHeaderBytes;  // too big to hold: its header only; directions are asked for one by one
             }
             hs_mutex_lock(g_lock);
-            toIop = full && g_iopPool;
+            toIop = g_iopPool && (full || (!job->whole && job->offset));  // whole small files and facings; a big file's header stays here
             room = size && (toIop || make_room(size));
             // The heap has to have it to spare: if it hasn't (it had when this was
             // queued), the game loads this sprite its old way.
@@ -276,24 +284,39 @@ void loader(void*) {
                 // file record (D2MPQFileStrc: +0x114 its archive, +0x118 its block entry;
                 // D2ArchiveStrc: +0x130 the archive's offset in its file, +0x134 its size;
                 // the block entry: position, stored size, size).
+                // A part of a file: exactly its bytes when the file is stored as it is
+                // (no sector table: the part's place is the file's place plus its offset);
+                // of a packed file, each of Storm's reads as it asks (the table, then the
+                // sectors), not a 16 KiB window around it.
                 bool span = false;
-                if (full && &hs_file_span) {
-                    uint32_t arc = 0, blk = 0, w[3] = {}, arcAt = 0, arcSize = 0;
+                if (&hs_file_span) {
+                    uint32_t arc = 0, blk = 0, w[4] = {}, arcAt = 0, arcSize = 0;
                     memcpy(&arc, (uint8_t*)file + 0x114, 4);
                     memcpy(&blk, (uint8_t*)file + 0x118, 4);
                     if (arc && blk) {
-                        memcpy(w, (void*)(uintptr_t)blk, 12);
+                        memcpy(w, (void*)(uintptr_t)blk, 16);
                         memcpy(&arcAt, (uint8_t*)(uintptr_t)arc + 0x130, 4);
                         memcpy(&arcSize, (uint8_t*)(uintptr_t)arc + 0x134, 4);
-                        if (w[2] == size && w[1] && w[1] <= kWholeMax + (8u << 10)) {
-                            hs_file_span(arcSize, (int64_t)arcAt + w[0], w[1]);
+                        bool packed = (w[3] & 0xff00) != 0;
+                        if (full) {
+                            if (w[2] == size && w[1] && w[1] <= kWholeMax + (8u << 10)) {
+                                hs_file_span(arcSize, (int64_t)arcAt + w[0], w[1], 0);
+                                span = true;
+                            }
+                        } else if (g_iopPool && w[1] && job->offset + size <= w[2]) {
+                            // Storm reads whole 4 KiB sectors of the file: the span is those.
+                            uint32_t from = job->offset & ~4095u, to = (job->offset + size + 4095) & ~4095u;
+                            if (to > w[2]) to = w[2];
+                            if (!packed && w[1] == w[2]) hs_file_span(arcSize, (int64_t)arcAt + w[0] + from, to - from, 0);
+                            else hs_file_span(arcSize, (int64_t)arcAt + w[0], w[1], 1);
                             span = true;
                         }
                     }
                 }
                 if (job->offset) hs_SeekD2File(file, (int32_t)job->offset, nullptr, 0);
                 hs_orig_ReadD2File(file, buf, size, &got, nullptr, nullptr, 0);
-                if (span) hs_file_span(0, 0, 0);
+                if (span) hs_file_span(0, 0, 0, 0);
+                tRead = hs_ticks_ms();
             }
             hs_CloseD2File(file);
         }
@@ -301,7 +324,7 @@ void loader(void*) {
         bool inIop = false, sent = false;
         if (toIop && buf && got == size) {
             Job k = {};
-            k.hash = job->hash; k.got = got; k.sum = sum = sum_of(buf, got);
+            k.hash = job->hash; k.got = got; k.sum = sum = sum_of(buf, got); k.offset = job->offset;
             uint32_t key[8];
             iop_key(k, key);
             hs_mutex_lock(g_iopOrder);
@@ -310,13 +333,17 @@ void loader(void*) {
         }
         if (toIop && buf) { free(buf); buf = nullptr; }
         hs_mutex_lock(g_lock);
+        g_msOpen += tOpen - t0;
+        g_msRead += tRead > tOpen ? tRead - tOpen : 0;
+        g_msStore += tRead > tOpen ? hs_ticks_ms() - tRead : 0;
         if (sent) {  // the ring moved on whether or not all of it arrived
             job->got = got;
             iop_placed(job, got);
             hs_mutex_unlock(g_iopOrder);
         }
         if (inIop) {
-            job->buf = nullptr; job->size = 0; job->got = got; job->full = true; job->iop = true;
+            job->buf = nullptr; job->got = got; job->iop = true;
+            if (job->whole) { job->size = 0; job->full = true; }  // a facing keeps its size: it is the job's key
             job->sum = sum;
             job->state = kReady;
             g_iopFiles++;
@@ -411,7 +438,7 @@ int want(const char* path, bool whole, uint32_t offset, uint32_t size) {
         }
         if (!slot) {
             g_full++;  // asked again next frame
-        } else if (whole && g_iopPool && small_ok(kWholeMax)) {
+        } else if (whole && g_iopPool && small_ok(kIopWholeMax)) {
             slot->hash = hash; slot->whole = true; slot->offset = 0; slot->size = 0;
             slot->got = 0; slot->full = false; slot->iop = false; slot->seq = g_seq++; slot->lastWanted = g_frame;
             slot->buf = nullptr; slot->pinned = 0;
@@ -419,7 +446,7 @@ int want(const char* path, bool whole, uint32_t offset, uint32_t size) {
             slot->state = kQueued;
             g_queued++;
             hs_cond_broadcast(g_wake);
-        } else if (!(whole = whole && !g_iopPool && roomy()) && (trim_locked(true), !small_ok(size))) {
+        } else if (!(whole = whole && !g_iopPool && roomy()) && ((g_iopPool ? 0 : trim_locked(true)), !small_ok(size))) {
             g_heapShort++;
             r = -1;  // the heap has nothing to spare even for this: the game's own load, as before
         } else {
@@ -469,6 +496,7 @@ extern "C" const uint8_t* hs_sprite_async_take(const char* path, uint32_t offset
     hs_mutex_lock(g_lock);
     Job* j = job_for(path, fnv(path), offset, size);
     if (j && j->state == kReady && j->iop) {
+        if (!j->whole) offset = 0;  // a facing: the job is exactly these bytes
         if (!(offset < j->got && (got || offset + size <= j->got))) { hs_mutex_unlock(g_lock); return nullptr; }
         if (!(g_temp.buf && g_temp.job == j && g_temp.seq == j->seq)) {
             if (g_temp.buf && g_temp.pinned) { hs_mutex_unlock(g_lock); return nullptr; }
@@ -564,10 +592,11 @@ extern "C" void hs_sprite_async_frame(void) {
     if (g_frame % 250 == 0 && (g_deferred || g_queued || g_fed || g_heapShort)) {
         hs_log("sprite loads in the background: %u requests put off (%u frames waited), %u reads (%u KiB, %u ms), %u loads fed "
                "(%u headers), %u dropped for room or age, %u failed, %u times no room, %u loaded the old way (heap short); "
-               "%u of the reads not whole files; %d files, %u KiB held; in the IOP %u files, %u brought back (%u ms in all), %u put in again, %u bad",
+               "%u of the reads not whole files; %d files, %u KiB held; in the IOP %u files, %u brought back (%u ms in all), %u put in again, %u bad; loader ms: open %u, read %u, close and store %u",
                g_deferred, g_waitFrames, g_queued, g_readBytes >> 10, g_readMs, g_fed, g_fedHeaders, g_dropped, g_failed, g_full,
                g_heapShort, g_ranges, held, g_bytes >> 10, g_iopFiles, g_iopFetches, g_iopFetchMs, g_iopAgain,
-               g_iopBad);
+               g_iopBad, g_msOpen, g_msRead, g_msStore);
+        g_msOpen = g_msRead = g_msStore = 0;
         g_iopFetches = g_iopFetchMs = g_iopBad = g_iopAgain = 0;
         g_deferred = g_queued = g_fed = g_fedHeaders = g_dropped = g_failed = g_full = g_readMs = g_readBytes = g_waitFrames = 0;
         g_heapShort = g_ranges = 0;
@@ -637,7 +666,7 @@ extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData) {
     uint32_t at = hdr->adwDirectionOffsets[first], size = hdr->adwDirectionOffsets[first + 1] - at;
     uint32_t fileSize = hdr->adwDirectionOffsets[hdr->nDirections];
     if (!size || size > (192u << 10) || at + size > fileSize) return 0;
-    int r = want(path, fileSize <= kWholeMax, at, size);
+    int r = want(path, fileSize <= (g_iopPool ? kIopWholeMax : kWholeMax), at, size);
     if (r == 0) { g_deferred++; return 1; }
     return 0;
 }

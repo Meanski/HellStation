@@ -331,7 +331,13 @@ function(hs_port_link target)
         option(HS_PS2_PROFILE "PS2 debugging: sample the EE at vertical blank, count memcpy callers" OFF)
         if(HS_PS2_PROFILE)
             target_compile_definitions(hs_backend PRIVATE HS_PROFILE)
-            target_link_options(${target} PRIVATE -Wl,--wrap=memcpy -Wl,--wrap=memset)
+            # The memcpy/memset caller counts are their own switch: with the wraps linked in,
+            # Storm's first compressed read from d2exp.mpq fails (2026-12-05, not understood).
+            option(HS_PS2_PROFILE_MEM "PS2 debugging: count memcpy and memset callers too" OFF)
+            if(HS_PS2_PROFILE_MEM)
+                target_compile_definitions(hs_backend PRIVATE HS_PROFILE_MEM)
+                target_link_options(${target} PRIVATE -Wl,--wrap=memcpy -Wl,--wrap=memset)
+            endif()
         endif()
         # backend/ps2/crash.cpp checks every ReferThreadStatus call's status pointer.
         target_link_options(${target} PRIVATE -Wl,--wrap=ReferThreadStatus)

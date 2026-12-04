@@ -3119,3 +3119,57 @@ bench; **the last step has not run on the console**).
   around". Left to take: the game's own reads ahead of the loader's, sounds and tiles in
   the background. None of it makes 550 KB/s fast: an area is 7 MB and a fight wants
   megabytes it has not seen, with no memory to read them ahead into.
+
+## 2026-12-05 (later): what the stick really costs; a profile from the console; three ideas measured
+
+In short: the console's own numbers replaced my model of the stick, and a profile of a
+fight there shows the EE idle 53% of the time, waiting for the stick, with no function
+over 3.5%: the fight is short of data, not of CPU. Whole-file reads are now aligned
+(56 ms to 42 for the transfer, 84 to 66 a file in all); the owner felt no difference.
+
+- **The one-transfer read ran slower on the console than in the bench**: 50-58 ms for a
+  ~15 KiB file where the bench slept 27. The bench's model (8 ms + 1.125 ms a KiB) was
+  one measured point, 16 KiB aligned, stretched to other sizes.
+- **`stick-test`** (a file beside the ELF; `backend/ps2/main.cpp`): reads straight from
+  the driver at eight sizes and six alignments, 8 each at random places in d2data.mpq.
+  The owner's stick on the SCPH-70002, mean ms a read:
+
+  | | 512 B | 2 KiB | 4 KiB | 8 KiB | 12.7 KiB | 16 KiB | 32 KiB | 64 KiB |
+  |-|-|-|-|-|-|-|-|-|
+  | offset on 16 KiB, buffer aligned | 20 | 13 | 17 | 16 | 35 | 34 | 53 | 96 |
+  | offset on 512, buffer aligned | 17 | 13 | 21 | 22 | 31 | 33 | 55 | 104 |
+  | offset odd, buffer aligned | 20 | 15 | 26 | 33 | 43 | 48 | 76 | 135 |
+  | offset on 16 KiB, buffer + 4 | 18 | 13 | 17 | 32 | 37 | 43 | 72 | 134 |
+
+  So a read at a new place is about 12 ms + 1.35 ms a KiB when both the offset and the
+  buffer are aligned, and 30-40% more when either isn't. In a row, 16 KiB is 22 ms
+  (16 x 16 KiB in 353 ms; 256 KiB in one read 352 ms: 725 KB/s). The bench's
+  one-transfer sleep now follows this.
+- **Aligned** (`hs_file_span`: the start down to 512, the buffer on 64): 42 ms a
+  transfer on the console, 66 ms a file for the loader in all. About 24 ms of each
+  file's read is not the transfer and not yet explained (the same in the bench: 61 ms a
+  file for 33 of transfer).
+- **A profile from the console** (`-DHS_PS2_PROFILE=ON`; every bucket now goes to
+  `prof.bin` beside the ELF and `tools/port/prof-report.py` names the functions; over
+  ps2link only the last report survives, appending doesn't work there). The fight, 250
+  frames in 38.7 s: 53.4% of samples outside the program (the EE idle); memcpy 3.5%,
+  the SPU2 encoder 2.4%, WaitSema 2.0%, ADPCM 1.7%, nothing else over 1.2%. In that
+  stretch the loader read 354 whole files (5.3 MB, 14.9 s of transfers) into a 608 KiB
+  ring, the windows filled for 8.2 s more, and the main thread waited 8.8 s for its own
+  reads. The profiler build's memcpy/memset caller counts are their own switch now
+  (`HS_PS2_PROFILE_MEM`): with those wraps linked, Storm's first packed read from
+  d2exp.mpq fails (not understood); and the old `build-ps2-osprof` had a compiler
+  launcher set that bypassed the LWR fixup.
+- **One facing at a time, tried and dropped**: reading just the facing asked for (2-4 KiB,
+  13-17 ms) and keeping facings in the ring. Units turn: the bench route that reads 105
+  whole files read 820 facings, 99-130 long frames for 64. The plumbing stays (a part of
+  a stored file is read as its 4 KiB sectors in one transfer; of a packed file, each of
+  Storm's reads as asked), used for files over 64 KiB.
+- **Storm's read budget, switched off, no change in the bench**: Fog sets 256 KiB/s in
+  16 KiB chunks, which makes Storm's I/O thread leave 62 ms between queued reads. Off
+  on small-RAM targets (`storm_stream_pace.cpp`; a file `storm-budget` keeps it):
+  60 ms a file either way in the bench. Not yet run on the console.
+- **Where that leaves it**: on this stick a fight asks for megabytes in seconds and gets
+  550 KB/s; the cache is too small for what a fight touches and there is no memory for a
+  bigger one. What is left is less demand (fewer facings, the parked idea), a faster
+  medium, or accepting hitching when new monsters appear.

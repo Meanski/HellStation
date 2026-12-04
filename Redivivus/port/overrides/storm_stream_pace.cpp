@@ -58,7 +58,23 @@ extern HANDLE hs_Storm_ioEvent __asm__("hs_Storm_ghAsyncIOEvent");  // SFile.cpp
 // waiting on exactly that.
 extern "C" void hs_sprite_decodes_run(void) __attribute__((weak));
 extern "C" volatile int hs_sprite_draw_thread __attribute__((weak));
+// Storm paces the reads its I/O thread does for others: Fog sets a budget of 256 KiB/s
+// in 16 KiB chunks (AsyncData.cpp: SFileSetAsyncBudget(0x40000), SFileSetDataChunkSize
+// (0x4000)), and the thread then leaves 62 ms between one queued read and the next
+// (SFILE_CdThreadProc's nThrottleDelay), so a CD-ROM's reads didn't starve the game.
+// Here every archive read is one of those, and the thread asking is waiting for it: a
+// sprite file's read took 61-66 ms whatever the stick did in 33-42 (2026-12-05). No
+// budget on a small-RAM target: set whenever the I/O thread comes here to wait.
+extern "C" void hs_SFileSetAsyncBudget(uint32_t) __asm__("_ZN5Storm6Source5SFile19SFileSetAsyncBudgetEj");
+extern "C" int hs_storm_budget_kept;  // a file storm-budget beside the ELF (backend/ps2/main.cpp): the game's 256 KiB/s
+int hs_storm_budget_kept __attribute__((weak));
+
 extern "C" DWORD WINAPI hs_orig_WaitForSingleObject(HANDLE h, DWORD timeout) {
+    if (timeout != INFINITE && h == hs_Storm_ioEvent && !hs_storm_budget_kept && small_ram()) {
+        static bool s_said;
+        if (!s_said) { s_said = true; hs_log("storm: no read budget (the game's: 256 KiB/s, 62 ms between queued reads)"); }
+        hs_SFileSetAsyncBudget(0);
+    }
     if (timeout == 0xfa && gnSSystemWaveBufferSize == 0x1000) timeout = 40;
     if (timeout == INFINITE && hs_Storm_ioEvent && h != hs_Storm_ioEvent) SetEvent(hs_Storm_ioEvent);
     if (timeout == INFINITE && hs_sprite_decodes_run && &hs_sprite_draw_thread &&
