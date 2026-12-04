@@ -34,4 +34,5 @@ enum {
     HSL_GET = 2,
     HSL_INFO = 3,
     HSL_GET_DIRECT = 4,  // the entry DMA'd straight to the caller's buffer (l2.c)
+    HSL_CONFIG = 5,      // a[8] bytes to leave free, a[9] the pool's most, before the pool exists; replies a[0] pool bytes, a[1] largest free piece, a[2] free in all
 };

@@ -210,6 +210,10 @@ int      hs_audio_voice_attach(int v, int loop, uint32_t startFrame) __attribute
 // gave). Backends without such memory answer 0 to both.
 int hs_l2_store(const uint32_t key[8], const void* a, uint32_t na, const void* b, uint32_t nb);
 int hs_l2_fetch(const uint32_t key[8], void* (*alloc)(void* ctx, uint32_t size), void* ctx);
+// PS2, game data on USB: the same memory holds sprite files as read (sprite_async.cpp).
+uint32_t hs_l2_files(void);  // its size; 0: not there
+int hs_l2_file_store(const uint32_t key[8], const void* p, uint32_t n);
+int hs_l2_file_fetch(const uint32_t key[8], void* dst, uint32_t n);  // dst has room for the n stored; 1: done
 
 #ifdef __cplusplus
 }

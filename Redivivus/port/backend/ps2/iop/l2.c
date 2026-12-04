@@ -21,8 +21,9 @@
 #include "hsaudio_rpc.h"
 
 #define ENTRIES 1024
-#define RESERVE (192 * 1024)
-#define MAX_POOL (1280 * 1024)
+// What is left free for other modules, and the pool's most. The EE changes them
+// (HSL_CONFIG) when the game data is on a USB stick: the USB drivers allocate as they go.
+static u32 g_reserve = 192 * 1024, g_maxPool = 1280 * 1024, g_minPool = 256 * 1024;
 
 typedef struct {
     u32 key[HSL_KEY_WORDS];
@@ -42,10 +43,10 @@ static int ensure_pool(void) {
     u32 freeBytes;
     if (g_state >= 0) return g_state;
     freeBytes = QueryMaxFreeMemSize();
-    g_poolSize = freeBytes > RESERVE ? freeBytes - RESERVE : 0;
-    if (g_poolSize > MAX_POOL) g_poolSize = MAX_POOL;
+    g_poolSize = freeBytes > g_reserve ? freeBytes - g_reserve : 0;
+    if (g_poolSize > g_maxPool) g_poolSize = g_maxPool;
     g_poolSize &= ~63u;
-    g_pool = g_poolSize >= 256 * 1024 ? (u8*)AllocSysMemory(0, g_poolSize, NULL) : 0;
+    g_pool = g_poolSize >= g_minPool ? (u8*)AllocSysMemory(0, g_poolSize, NULL) : 0;
     g_state = g_pool != 0;
     return g_state;
 }
@@ -164,6 +165,17 @@ static void* rpc(int fno, void* data, int size) {
         }
         break;
     }
+    case HSL_CONFIG:
+        if (g_state < 0) {
+            g_reserve = a[8];
+            g_maxPool = a[9];
+            g_minPool = 128 * 1024;
+        }
+        ensure_pool();
+        a[0] = g_state == 1 ? g_poolSize : 0;
+        a[1] = QueryMaxFreeMemSize();
+        a[2] = QueryTotalFreeMemSize();
+        break;
     case HSL_INFO:
         a[0] = g_state == 1 ? g_poolSize : 0;
         a[1] = g_count;

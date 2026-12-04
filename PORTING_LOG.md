@@ -3067,3 +3067,55 @@ console**.
   the long frames are waits with no decode in them), and the first load of a game.
   Layers of one unit arrive separately, so a new unit can be drawn in parts for a few
   frames; a unit changing to an animation never seen can blink for a frame or two.
+
+## 2026-12-05: background sprite loads on the console; files kept in the IOP; whole files in one transfer
+
+In short: the background loads run on the real PS2 (four runs, no crash) and the owner
+finds it "way better than originally", still stuttery; the stick's 520-580 KB/s is the
+bound, so the work went to asking it for less: sprite files are held in 608 KiB of the
+IOP and each is read in one transfer of exactly its bytes (87 ms a file to 50 in the
+bench; **the last step has not run on the console**).
+
+- **Run 1 (the 2026-12-04 midnight build), 38,500 frames, no crash.** 843 background
+  reads, 816 loads handed over, none loaded the old way. But the heap stayed in pieces
+  (largest free piece 523 KiB of 1.9-2.5 MB free), so whole files were never held: every
+  facing was its own read of 37-69 ms for 1-2 KiB, and in a fight sprites waited about a
+  second to appear (2,950 requests put off for 110 loads in 250 frames). 600 frames of
+  80 ms and up in the session, 180 of them 200 ms and up; fight stretches 63-70 ms a
+  frame. The owner: better than before, hard to engage monsters.
+- **Why a small read costs that much**: reads go through 16 KiB windows on window
+  boundaries, and Storm asks for a file a 4 KiB sector at a time (7,797 of the recorded
+  run's 10,802 reads), after its sector table: a 1 KiB facing and a 13 KiB file both
+  come to about two fills (26 ms each) and a seek.
+- **Files in the IOP** (`backend/ps2/l2.cpp`, `iop/l2.c`: on a USB boot the ring holds
+  sprite files as read, not decodes; `HSL_CONFIG` sets what it leaves free). A file is
+  read whole into a buffer that lives for the read, copied to the IOP, and brought back
+  (about 1 ms) when the game loads from it; a checksum guards what comes back.
+  Run 2, leaving 512 KiB free: a 417 KiB ring, oldest out whatever its use, with 128 KiB
+  of margin in the bookkeeping: a fight read 5.4 MB in 250 frames, the same files again
+  and again (339 dropped, 148 ms a frame). Worse than run 1, and the owner felt it.
+  Run 3, leaving 320 KiB (a 608 KiB ring; 340 KiB of the IOP stayed free), the ring
+  followed exactly on the EE and a file in use put in again at the head: town after its
+  first load read nothing; the fight's worst 250 frames were 89 ms a frame with 137
+  files never seen before read (1.8 MB, 12 s of stick time), the rest 42-45 ms. The
+  owner: about the same as run 1, town still stuttery.
+- **In those long frames**: of 14.5 s, 6.3 s is the main thread waiting for its own
+  reads (sounds, tiles, sprites asked for outside the world draw), queued on the one
+  stick behind the loader's; most of the rest is not broken down.
+- **Arriving in the Black Marsh by waypoint is about 29 s** (three frames of 13, 9 and
+  7 s), the same in runs 2 and 3: the area's tiles and the rest, read on the spot.
+- **Data over ps2link's `host:`** (a file `net-data`: the archives through the same
+  windows, no stick): 900 KB/s, 1.5 times the stick, and ps2link runs out of file
+  descriptors with every archive open (the character list came up empty: the saves
+  could not be opened). Not a faster medium to test with; dropped.
+- **Whole files in one transfer** (`hs_file_span`, `backend/posix/files.cpp`): the
+  loader takes the file's place in its archive from Storm's open-file record and the
+  first read that lands there fetches exactly the stored bytes, the file's other reads
+  copying from that. In PCSX2 at the stick's speed (the bench sleeps 8 ms + 1.125 ms a
+  KiB for it): 27 ms a file for the transfer, 50 ms a file for the loader in all (87
+  before), on the same route. The console will say what a transfer of 13 KiB really
+  costs (`whole files in one transfer` in the frame log).
+- **Where this leaves the stick**: three builds got from "unplayable" to "can move
+  around". Left to take: the game's own reads ahead of the loader's, sounds and tiles in
+  the background. None of it makes 550 KB/s fast: an area is 7 MB and a fight wants
+  megabytes it has not seen, with no memory to read them ahead into.

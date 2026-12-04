@@ -8,7 +8,19 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
-**2026-12-04 (midnight): sprites load in the background; needs its first console run.**
+**2026-12-05: four console runs; better than it was, still stuttery; the stick is the bound.**
+Background sprite loads work on the console (no crash in four runs). The owner: "way
+better than originally", hard to engage monsters, town still stuttery. The retail heap
+is in pieces there, so sprite files are now held in 608 KiB of the IOP (about 1 ms to
+bring one back) and each is read from the stick in one transfer of exactly its bytes
+(`hs_file_span`; 87 ms a file to 50 in the `slow-stick` bench, **not yet run on the
+console**). The stick gives 520-580 KB/s whatever is done; arriving in an area is ~29 s
+of frozen frames and a fight's worst stretch 89 ms a frame. Next on the stick: the
+game's own reads ahead of the loader's, sounds and tiles in the background. ps2link's
+`host:` is only 900 KB/s and runs out of file descriptors (`net-data`), so it is no
+stand-in for a faster medium (PORTING_LOG, 2026-12-05).
+
+**2026-12-04 (midnight): sprites load in the background.**
 A sprite that isn't in memory is read by a loader thread while the game keeps drawing and
 appears a few frames later (`overrides/sprite_async.cpp`; a file `sprite-wait` turns it
 off). In PCSX2 slowed to the stick's speed (a file `slow-stick` beside the ELF: use it

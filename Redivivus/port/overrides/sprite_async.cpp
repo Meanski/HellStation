@@ -92,6 +92,7 @@ HS_SC int hs_D2CMP_SPRITECACHE_LoadDC6(char* szName, D2GfxDataStrc* pGfxData, ch
 HS_SC D2CelFileCacheEntryStrc* hs_D2CMP_SPRITECACHE_LoadDCC(char* szPath, char* szName, D2GfxDataStrc* pGfxData);
 extern uint8_t hs_D2CMP_gaGfxHashTable[];
 extern uint8_t gaCelDataHashTable[];
+void hs_file_span(int64_t arcSize, int64_t start, uint32_t bytes) __attribute__((weak));  // backend/posix/files.cpp
 }
 
 namespace {
@@ -106,6 +107,9 @@ struct Job {
     uint8_t* buf;
     bool whole;      // asked for as a whole file (offset 0; size set by the loader)
     bool full;       // a whole job that got the entire file (not just a big file's header)
+    bool iop;        // the file's bytes are in the IOP's memory (buf is null; got is its size)
+    uint32_t sum, at;    // of those bytes; where they are in the IOP's ring
+    bool lost;           // written over there
     int pinned;      // being copied from
     char path[120];
 };
@@ -129,19 +133,62 @@ uint32_t fnv(const char* s) {
     return h;
 }
 
+// Files in the IOP's spare memory (a USB boot: platform.h hs_l2_files). The retail heap
+// is in pieces after a few minutes (2 MB free, no piece over 523 KiB on the console,
+// 2026-12-05), so whole files were never held and every facing was its own read of
+// ~58 ms, most of it fixed cost: a 1 KiB read and a 13 KiB file both come to about two
+// 16 KiB fills from the stick. A file is read whole into a buffer that lives for the
+// read, copied to the IOP and brought back when the game loads from it (the copy kept
+// until the frame ends: the header and a direction are usually wanted together).
+// The IOP's store is a ring, written at its head over whatever is there (iop/l2.c).
+// What it does is followed here (iop_placed), so a job knows when its bytes have been
+// written over without asking. A file used while the head is coming up on it is put in
+// again at the head: the files in use stay, the ones no longer drawn go. (First cut,
+// oldest out whatever its use and 128 KiB of margin: on the console's 417 KiB a fight
+// read 5.4 MB in 250 frames, the same files again and again, 2026-12-05.)
+uint32_t g_iopPool, g_iopHead, g_iopFiles, g_iopBad, g_iopFetches, g_iopFetchMs, g_iopAgain;
+struct Temp { uint8_t* buf; Job* job; uint32_t seq, size; int pinned; } g_temp;
+hs_mutex* g_iopOrder;  // held across a store and its bookkeeping (taken before g_lock): the two threads' stores stay in one order
+uint32_t sum_of(const uint8_t* p, uint32_t n) {
+    uint32_t h = 2166136261u;
+    for (uint32_t i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+void iop_key(const Job& j, uint32_t key[8]) {
+    key[0] = j.hash; key[1] = 0x454c4946; key[2] = j.got; key[3] = j.sum;
+    key[4] = key[5] = key[6] = key[7] = 0;
+}
+bool iop_gone(const Job& j) { return j.lost; }
+
 void free_job(Job& j) {
     if (j.buf) { free(j.buf); g_bytes -= j.size; }
+    if (j.iop && j.state == kReady && g_iopFiles) g_iopFiles--;
+    j.iop = false;
     j.buf = nullptr;
     j.state = kFree;
     j.pinned = 0;
 }
+
+// With the lock held: n bytes were sent to the ring for job j. Where the IOP put them
+// (its make_room), and whose bytes they went over.
+void iop_placed(Job* j, uint32_t n) {
+    uint32_t at = g_iopHead;
+    if (at + ((n + 63) & ~63u) > g_iopPool) at = 0;
+    for (Job& o : g_jobs)
+        if (&o != j && o.iop && o.state == kReady && o.at < at + n && at < o.at + o.got) o.lost = true;
+    j->at = at;
+    j->lost = false;
+    g_iopHead = at + ((n + 63) & ~63u);
+}
+// How far the ring's head is from writing over j.
+uint32_t iop_ahead(const Job& j) { return j.at >= g_iopHead ? j.at - g_iopHead : g_iopPool - g_iopHead + j.at; }
 
 // With the lock held: room for `bytes` more, dropping finished reads longest unasked-for.
 bool make_room(uint32_t bytes) {
     while (g_bytes + bytes > kBudget) {
         Job* old = nullptr;
         for (Job& c : g_jobs)
-            if (c.state == kReady && !c.pinned && g_frame - c.lastWanted > kMinKeepFrames &&
+            if (c.state == kReady && c.buf && !c.pinned && g_frame - c.lastWanted > kMinKeepFrames &&
                 (!old || g_frame - c.lastWanted > g_frame - old->lastWanted))
                 old = &c;
         if (!old) return false;
@@ -158,8 +205,14 @@ bool make_room(uint32_t bytes) {
 uint32_t trim_locked(bool heldOnly) {
     uint32_t before = g_bytes;
     for (Job& j : g_jobs)
-        if (j.state == kReady && !j.pinned && (j.whole || !heldOnly)) { free_job(j); g_dropped++; }
-    return before - g_bytes;
+        if (j.state == kReady && !j.pinned && !j.iop && (j.whole || !heldOnly)) { free_job(j); g_dropped++; }
+    uint32_t freed = before - g_bytes;
+    if (g_temp.buf && !g_temp.pinned) {
+        free(g_temp.buf);
+        g_temp.buf = nullptr;
+        freed += g_temp.size;
+    }
+    return freed;
 }
 extern "C" int hs_heap_room(size_t* freeBytes, size_t* largest) __attribute__((weak));  // backend/ps2/memory.cpp
 bool heap_has(size_t n, size_t freeMin, size_t pieceOver) {
@@ -196,7 +249,7 @@ void loader(void*) {
         hs_mutex_unlock(g_lock);
         uint32_t t0 = hs_ticks_ms(), got = 0, size = job->size;
         uint8_t* buf = nullptr;
-        bool room = true, heapShort = false, full = false;
+        bool room = true, heapShort = false, full = false, toIop = false;
         D2MPQFileStrc* file = nullptr;
         hs_OpenD2File(job->path, &file);
         if (file) {
@@ -206,23 +259,77 @@ void loader(void*) {
                 if (!full) size = kHeaderBytes;  // too big to hold: its header only; directions are asked for one by one
             }
             hs_mutex_lock(g_lock);
-            room = size && make_room(size);
+            toIop = full && g_iopPool;
+            room = size && (toIop || make_room(size));
             // The heap has to have it to spare: if it hasn't (it had when this was
             // queued), the game loads this sprite its old way.
-            if (room && !(job->whole ? roomy() : small_ok(size))) {
+            if (room && !(full && !toIop ? roomy() : small_ok(size))) {
                 heapShort = true;
                 room = false;
             }
-            if (room) g_bytes += size;
+            if (room && !toIop) g_bytes += size;
             hs_mutex_unlock(g_lock);
             if (room) buf = (uint8_t*)malloc(size);
             if (buf) {
+                // A whole file: where it lies in its archive, so the stick is asked for it
+                // in one transfer (hs_file_span, backend/posix/files.cpp). Storm's open
+                // file record (D2MPQFileStrc: +0x114 its archive, +0x118 its block entry;
+                // D2ArchiveStrc: +0x130 the archive's offset in its file, +0x134 its size;
+                // the block entry: position, stored size, size).
+                bool span = false;
+                if (full && &hs_file_span) {
+                    uint32_t arc = 0, blk = 0, w[3] = {}, arcAt = 0, arcSize = 0;
+                    memcpy(&arc, (uint8_t*)file + 0x114, 4);
+                    memcpy(&blk, (uint8_t*)file + 0x118, 4);
+                    if (arc && blk) {
+                        memcpy(w, (void*)(uintptr_t)blk, 12);
+                        memcpy(&arcAt, (uint8_t*)(uintptr_t)arc + 0x130, 4);
+                        memcpy(&arcSize, (uint8_t*)(uintptr_t)arc + 0x134, 4);
+                        if (w[2] == size && w[1] && w[1] <= kWholeMax + (8u << 10)) {
+                            hs_file_span(arcSize, (int64_t)arcAt + w[0], w[1]);
+                            span = true;
+                        }
+                    }
+                }
                 if (job->offset) hs_SeekD2File(file, (int32_t)job->offset, nullptr, 0);
                 hs_orig_ReadD2File(file, buf, size, &got, nullptr, nullptr, 0);
+                if (span) hs_file_span(0, 0, 0);
             }
             hs_CloseD2File(file);
         }
+        uint32_t sum = 0;
+        bool inIop = false, sent = false;
+        if (toIop && buf && got == size) {
+            Job k = {};
+            k.hash = job->hash; k.got = got; k.sum = sum = sum_of(buf, got);
+            uint32_t key[8];
+            iop_key(k, key);
+            hs_mutex_lock(g_iopOrder);
+            inIop = hs_l2_file_store(key, buf, got) != 0;
+            sent = true;
+        }
+        if (toIop && buf) { free(buf); buf = nullptr; }
         hs_mutex_lock(g_lock);
+        if (sent) {  // the ring moved on whether or not all of it arrived
+            job->got = got;
+            iop_placed(job, got);
+            hs_mutex_unlock(g_iopOrder);
+        }
+        if (inIop) {
+            job->buf = nullptr; job->size = 0; job->got = got; job->full = true; job->iop = true;
+            job->sum = sum;
+            job->state = kReady;
+            g_iopFiles++;
+            g_readMs += hs_ticks_ms() - t0;
+            g_readBytes += got;
+            continue;
+        }
+        if (toIop && file && room) {  // read short, or the IOP refused it: the game's own load
+            job->state = kFailed;
+            g_failed++;
+            g_readMs += hs_ticks_ms() - t0;
+            continue;
+        }
         if (room && !buf && file) g_bytes -= size;  // no memory
         // A header asked for by itself (a tight heap) from a file shorter than the most a
         // header can be: what there is, is the file (some layers' files are 62 bytes).
@@ -249,6 +356,8 @@ void loader(void*) {
 void start() {
     g_lock = hs_mutex_create();
     g_wake = hs_cond_create();
+    g_iopPool = hs_l2_files();
+    g_iopOrder = hs_mutex_create();
     hs_thread* t = hs_thread_start(loader, nullptr, 32 * 1024);
     if (t) hs_thread_detach(t);
     hs_log("sprite loads: read in the background while the world is drawn; a file sprite-wait turns it off");
@@ -278,6 +387,11 @@ int want(const char* path, bool whole, uint32_t offset, uint32_t size) {
     hs_mutex_lock(g_lock);
     int r = 0;
     Job* j = job_for(path, hash, offset, size);
+    if (j && j->state == kReady && j->iop && iop_gone(*j) && !(g_temp.buf && g_temp.job == j && g_temp.pinned)) {
+        free_job(*j);  // written over in the IOP: read again
+        g_dropped++;
+        j = nullptr;
+    }
     if (j) {
         j->lastWanted = g_frame;
         if (j->state == kReady) r = 1;
@@ -297,13 +411,21 @@ int want(const char* path, bool whole, uint32_t offset, uint32_t size) {
         }
         if (!slot) {
             g_full++;  // asked again next frame
-        } else if (!(whole = whole && roomy()) && (trim_locked(true), !small_ok(size))) {
+        } else if (whole && g_iopPool && small_ok(kWholeMax)) {
+            slot->hash = hash; slot->whole = true; slot->offset = 0; slot->size = 0;
+            slot->got = 0; slot->full = false; slot->iop = false; slot->seq = g_seq++; slot->lastWanted = g_frame;
+            slot->buf = nullptr; slot->pinned = 0;
+            strcpy(slot->path, path);
+            slot->state = kQueued;
+            g_queued++;
+            hs_cond_broadcast(g_wake);
+        } else if (!(whole = whole && !g_iopPool && roomy()) && (trim_locked(true), !small_ok(size))) {
             g_heapShort++;
             r = -1;  // the heap has nothing to spare even for this: the game's own load, as before
         } else {
             if (!whole) g_ranges++;
             slot->hash = hash; slot->whole = whole; slot->offset = whole ? 0 : offset; slot->size = whole ? 0 : size;
-            slot->got = 0; slot->full = false; slot->seq = g_seq++; slot->lastWanted = g_frame; slot->buf = nullptr; slot->pinned = 0;
+            slot->got = 0; slot->full = false; slot->iop = false; slot->seq = g_seq++; slot->lastWanted = g_frame; slot->buf = nullptr; slot->pinned = 0;
             strcpy(slot->path, path);
             slot->state = kQueued;
             g_queued++;
@@ -312,6 +434,30 @@ int want(const char* path, bool whole, uint32_t offset, uint32_t size) {
     }
     hs_mutex_unlock(g_lock);
     return r;
+}
+
+// On the drawing thread, the lock not held: the job's file brought back from the IOP
+// into g_temp. Null when it can't be (no memory, written over, or not what went in).
+const uint8_t* iop_bring(Job* j, uint32_t seq, uint32_t n, const uint32_t key[8], uint32_t sum) {
+    uint8_t* buf = (uint8_t*)malloc(n);  // may reach the heap's last resort, which trims here: no lock held
+    if (!buf) return nullptr;
+    uint32_t t0 = hs_ticks_ms();
+    bool ok = hs_l2_file_fetch(key, buf, n) && sum_of(buf, n) == sum;
+    g_iopFetchMs += hs_ticks_ms() - t0;
+    g_iopFetches++;
+    hs_mutex_lock(g_lock);
+    if (ok && !g_temp.buf && j->state == kReady && j->iop && j->seq == seq) {
+        g_temp = {buf, j, seq, n, 0};
+    } else {
+        free(buf);
+        buf = nullptr;
+        if (!ok) {
+            g_iopBad++;
+            if (j->state == kReady && j->iop && j->seq == seq && !j->pinned) free_job(*j);
+        }
+    }
+    hs_mutex_unlock(g_lock);
+    return buf;
 }
 }  // namespace
 
@@ -322,6 +468,44 @@ extern "C" const uint8_t* hs_sprite_async_take(const char* path, uint32_t offset
     const uint8_t* r = nullptr;
     hs_mutex_lock(g_lock);
     Job* j = job_for(path, fnv(path), offset, size);
+    if (j && j->state == kReady && j->iop) {
+        if (!(offset < j->got && (got || offset + size <= j->got))) { hs_mutex_unlock(g_lock); return nullptr; }
+        if (!(g_temp.buf && g_temp.job == j && g_temp.seq == j->seq)) {
+            if (g_temp.buf && g_temp.pinned) { hs_mutex_unlock(g_lock); return nullptr; }
+            if (g_temp.buf) { free(g_temp.buf); g_temp.buf = nullptr; }
+            uint32_t key[8], seq = j->seq, n = j->got, sum = j->sum;
+            iop_key(*j, key);
+            hs_mutex_unlock(g_lock);
+            if (!iop_bring(j, seq, n, key, sum)) return nullptr;
+            hs_mutex_lock(g_lock);
+            if (!(g_temp.buf && g_temp.job == j && g_temp.seq == seq)) { hs_mutex_unlock(g_lock); return nullptr; }
+        }
+        g_temp.pinned++;
+        j->lastWanted = g_frame;
+        if (got) *got = g_temp.size - offset;
+        r = g_temp.buf + offset;
+        // In use and next to be written over: in again at the head (g_temp is pinned).
+        bool again = !j->lost && iop_ahead(*j) < g_iopPool / 3;
+        uint32_t key[8], n = g_temp.size, seq = j->seq;
+        iop_key(*j, key);
+        hs_mutex_unlock(g_lock);
+        if (again) {
+            hs_mutex_lock(g_iopOrder);
+            bool ok = hs_l2_file_store(key, r - offset, n) != 0;
+            hs_mutex_lock(g_lock);
+            if (j->state == kReady && j->iop && j->seq == seq) {
+                iop_placed(j, n);
+                if (!ok) j->lost = true;
+            } else {  // the job went meanwhile: the ring moved on all the same
+                Job gone = {};
+                iop_placed(&gone, n);
+            }
+            g_iopAgain++;
+            hs_mutex_unlock(g_lock);
+            hs_mutex_unlock(g_iopOrder);
+        }
+        return r;
+    }
     // got null: the caller will copy `size` bytes, so they must all be there.
     if (j && j->state == kReady && (j->whole ? offset < j->got && (got || offset + size <= j->got) : true)) {
         j->pinned++;
@@ -335,6 +519,11 @@ extern "C" const uint8_t* hs_sprite_async_take(const char* path, uint32_t offset
 extern "C" void hs_sprite_async_release(const uint8_t* buf) {
     if (!g_lock || !buf) return;
     hs_mutex_lock(g_lock);
+    if (g_temp.buf && buf >= g_temp.buf && buf < g_temp.buf + g_temp.size) {
+        if (g_temp.pinned > 0) g_temp.pinned--;
+        hs_mutex_unlock(g_lock);
+        return;
+    }
     for (Job& j : g_jobs)
         if (j.state == kReady && j.buf && buf >= j.buf && buf < j.buf + j.size) {
             if (j.pinned > 0) j.pinned--;
@@ -362,9 +551,10 @@ extern "C" void hs_sprite_async_frame(void) {
     if (!g_lock) return;
     hs_mutex_lock(g_lock);
     g_frame++;
+    if (g_temp.buf && !g_temp.pinned) { free(g_temp.buf); g_temp.buf = nullptr; }
     int held = 0;
     for (Job& j : g_jobs) {
-        if (!j.pinned && ((j.state == kReady && g_frame - j.lastWanted > kKeepFrames) ||
+        if (!j.pinned && ((j.state == kReady && !j.iop && g_frame - j.lastWanted > kKeepFrames) ||
                           (j.state == kFailed && g_frame - j.lastWanted > kMinKeepFrames))) {
             free_job(j);
             g_dropped++;
@@ -374,9 +564,11 @@ extern "C" void hs_sprite_async_frame(void) {
     if (g_frame % 250 == 0 && (g_deferred || g_queued || g_fed || g_heapShort)) {
         hs_log("sprite loads in the background: %u requests put off (%u frames waited), %u reads (%u KiB, %u ms), %u loads fed "
                "(%u headers), %u dropped for room or age, %u failed, %u times no room, %u loaded the old way (heap short); "
-               "%u of the reads not whole files; %d files, %u KiB held",
+               "%u of the reads not whole files; %d files, %u KiB held; in the IOP %u files, %u brought back (%u ms in all), %u put in again, %u bad",
                g_deferred, g_waitFrames, g_queued, g_readBytes >> 10, g_readMs, g_fed, g_fedHeaders, g_dropped, g_failed, g_full,
-               g_heapShort, g_ranges, held, g_bytes >> 10);
+               g_heapShort, g_ranges, held, g_bytes >> 10, g_iopFiles, g_iopFetches, g_iopFetchMs, g_iopAgain,
+               g_iopBad);
+        g_iopFetches = g_iopFetchMs = g_iopBad = g_iopAgain = 0;
         g_deferred = g_queued = g_fed = g_fedHeaders = g_dropped = g_failed = g_full = g_readMs = g_readBytes = g_waitFrames = 0;
         g_heapShort = g_ranges = 0;
     }

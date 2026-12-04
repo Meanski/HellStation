@@ -51,6 +51,9 @@ bool on_usb(const std::string& path) { return path.compare(0, 4, "mass") == 0; }
 // at once): with a file slow-stick beside the ELF (backend/ps2/main.cpp) the archives are
 // read through the USB windows and every fill sleeps this many ms, the console's measured
 // 26 ms for 16 KiB (PORTING_LOG, 2026-12-04 (late)).
+// -1 (a file net-data): the same windows with no sleep, for the console reading its data
+// over ps2link's host: (16 KiB a round trip instead of the game's sector-sized reads): how
+// the game plays from something faster than the stick.
 extern "C" { int hs_slow_stick_ms; }
 namespace {
 bool like_usb(const std::string& path) {
@@ -133,7 +136,7 @@ Window* window_for(Pool& pool, int fd, int64_t block) {
         if (r <= 0) break;
         got += (uint32_t)r;
     }
-    if (hs_slow_stick_ms && &pool == &g_usbPool) hs_sleep_ms((uint32_t)hs_slow_stick_ms);
+    if (hs_slow_stick_ms > 0 && &pool == &g_usbPool) hs_sleep_ms((uint32_t)hs_slow_stick_ms);
     pool.fills++;
     pool.fillMs += hs_ticks_ms() - t0;
     lru->fd = fd;
@@ -142,6 +145,56 @@ Window* window_for(Pool& pool, int fd, int64_t block) {
     lru->used = ++g_windowClock;
     return lru;
 }
+// One file of an archive read in a single transfer of exactly its bytes. A sprite file
+// is 13 KiB on average and sits anywhere in its archive: through the windows that was
+// usually two 16 KiB fills, 58-87 ms a file on the console (2026-12-05). The sprite
+// loader (overrides/sprite_async.cpp) says where the file it is about to read lies
+// (hs_file_span); the first read that lands there fetches all of it into a buffer that
+// lives until the loader says it is done, and the rest of the file's reads copy from it.
+struct Span { bool armed; int64_t arcSize, start; uint32_t bytes, got; int fd; uint8_t* data; } g_span;
+uint32_t g_spans, g_spanBytes, g_spanMs;
+extern "C" int hs_heap_room(size_t* freeBytes, size_t* largest) __attribute__((weak));  // backend/ps2/memory.cpp
+// With the lock held. The bytes at pos if the span has (or can fetch) them.
+const uint8_t* span_at(DiscFile& f, int fd, int64_t pos, uint32_t* avail) {
+    if (!g_span.armed || f.pool != &g_usbPool) return nullptr;
+    if (!g_span.data) {
+        if (f.size != g_span.arcSize || pos < g_span.start || pos >= g_span.start + g_span.bytes) return nullptr;
+        // Only with memory to spare: a failing malloc off the main thread halts the game.
+        size_t freeBytes = 0, largest = 0;
+        if (!&hs_heap_room || (hs_heap_room(&freeBytes, &largest) && largest < g_span.bytes + (192u << 10))) {
+            g_span.armed = false;
+            return nullptr;
+        }
+        uint8_t* data = (uint8_t*)malloc(g_span.bytes);
+        if (!data) { g_span.armed = false; return nullptr; }
+        uint32_t t0 = hs_ticks_ms(), got = 0;
+        if (lseek64(fd, (off64_t)g_span.start, SEEK_SET) >= 0) {
+            while (got < g_span.bytes) {
+                ssize_t r = read(fd, data + got, g_span.bytes - got);
+                if (r <= 0) break;
+                got += (uint32_t)r;
+            }
+        }
+        if (hs_slow_stick_ms > 0) hs_sleep_ms(8 + (g_span.bytes * 9 >> 13));  // 8 ms + 1.125 ms a KiB
+        g_spans++;
+        g_spanBytes += got;
+        g_spanMs += hs_ticks_ms() - t0;
+        g_span.data = data;
+        g_span.got = got;
+        g_span.fd = fd;
+    }
+    if (fd != g_span.fd || pos < g_span.start || pos >= g_span.start + g_span.got) return nullptr;
+    *avail = (uint32_t)(g_span.start + g_span.got - pos);
+    return g_span.data + (pos - g_span.start);
+}
+}  // namespace
+// bytes 0: done with it. arcSize: the archive file's size (which file is meant).
+extern "C" void hs_file_span(int64_t arcSize, int64_t start, uint32_t bytes) {
+    DiscGuard g;
+    if (g_span.data) free(g_span.data);
+    g_span = {bytes != 0, arcSize, start, bytes, 0, -1, nullptr};
+}
+namespace {
 void forget_windows(Pool* pool, int fd) {
     if (!pool) return;
     for (int i = 0; i < pool->count; i++)
@@ -158,6 +211,12 @@ extern "C" void hs_file_windows_report(void) {
                p->fillMs ? (unsigned)((uint64_t)p->fills * (p->size >> 10) * 1000 / p->fillMs) : 0u);
         p->hits = p->fills = p->fillMs = p->seekMs = 0;
     }
+    if (g_spans) {
+        hs_log("whole files in one transfer: %u, %u KiB, %u ms (%u ms a file, %u KiB/s)", (unsigned)g_spans,
+               (unsigned)(g_spanBytes >> 10), (unsigned)g_spanMs, (unsigned)(g_spanMs / g_spans),
+               g_spanMs ? (unsigned)((uint64_t)g_spanBytes * 1000 / 1024 / g_spanMs) : 0u);
+        g_spans = g_spanBytes = g_spanMs = 0;
+    }
 }
 namespace {
 int64_t disc_read(DiscFile& f, int fd, void* buf, uint32_t n) {
@@ -170,6 +229,14 @@ int64_t disc_read(DiscFile& f, int fd, void* buf, uint32_t n) {
     }
     uint32_t done = 0;
     while (done < n && f.pos < f.size) {
+        uint32_t avail = 0;
+        if (const uint8_t* sp = span_at(f, fd, f.pos, &avail)) {
+            if (avail > n - done) avail = n - done;
+            memcpy((char*)buf + done, sp, avail);
+            done += avail;
+            f.pos += avail;
+            continue;
+        }
         Window* w = window_for(*f.pool, fd, f.pos / f.pool->size);
         if (!w) return done ? (int64_t)done : -1;
         uint32_t off = (uint32_t)(f.pos % f.pool->size);

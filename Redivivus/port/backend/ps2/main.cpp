@@ -402,6 +402,8 @@ int main(int argc, char** argv) {
         if (fd >= 0) { close(fd); hs_sprite_async_off = 1; hs_log("test: sprites loaded when first drawn, the frame waiting (sprite-wait)"); }
         fd = open("host:slow-stick", O_RDONLY);  // backend/posix/files.cpp
         if (fd >= 0) { close(fd); hs_slow_stick_ms = 26; hs_log("test: archives read at a USB stick's speed, 26 ms for 16 KiB (slow-stick)"); }
+        fd = open("host:net-data", O_RDONLY);
+        if (fd >= 0) { close(fd); hs_slow_stick_ms = -1; hs_log("test: archives read over host: through the 16 KiB windows (net-data)"); }
         fd = open("host:read-trace", O_RDONLY);  // backend/posix/files.cpp
         if (fd >= 0) { close(fd); hs_read_trace = 1; hs_log("test: every file read recorded in read-trace.txt (read-trace)"); }
         fd = open("host:sprite-sync", O_RDONLY);
