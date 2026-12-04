@@ -408,6 +408,11 @@ std::map<std::string, RegValue>& reg_values() {
             // that function appends to a buffer it never filled: a directory move to a junk-named
             // folder ("<junk>\Diablo II" kept appearing in the game folder; PORTING_LOG, 2026-11-19).
             {"software\\blizzard entertainment\\diablo ii\\newsavepath", {REG_SZ, "C:\\Diablo II\\Save\\"}},
+            // The once-only "here is your hireling" popup (Hireables.cpp, UI_DrawHireableIcons):
+            // the game opens the mercenary's inventory on entry and writes this value so it
+            // never does again. The registry doesn't outlive a boot here, so without it the
+            // panel opened in every game with a mercenary.
+            {"software\\blizzard entertainment\\diablo ii\\popuphireling", {REG_DWORD, std::string("\1\0\0\0", 4)}},
         };
         // Small-RAM targets (the PS2) play at 640x480, the game's other in-game mode
         // (D2Client UI/EscMenu.cpp: 0 = 640x480, 1 = 800x600, the default): fewer

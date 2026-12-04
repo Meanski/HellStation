@@ -79,6 +79,7 @@ int hs_gs_texture_find(const void* key, uint32_t key2) __attribute__((weak));
 int hs_gs_texture_put(const void* key, uint32_t key2, const uint8_t* pixels, int tw, int th) __attribute__((weak));
 void hs_gs_quad(int handle, int x, int y, int w, int h, int tw, int th, int blend, uint32_t rgb, int alpha) __attribute__((weak));
 void hs_gs_tile(int handle, int x, int y, const uint8_t light[4]) __attribute__((weak));
+extern int hs_drawing_ui __asm__("hs_drawing_ui");  // overrides/panel_art_lazy.cpp: nonzero while DRAW_UI draws
 }
 bool g_hwFrame;          // this frame's images go to the GS
 uint32_t g_mapDraws;     // ground and wall tiles drawn this frame
@@ -187,7 +188,9 @@ BOOL __fastcall DrawImage(D2GfxDataStrc* pData, int x, int y, DWORD gamma, int m
     // On the map: the sprites that blend with what is under them (modes 0-3) go to the
     // GS, where the ground is. They are then under every software sprite, until those
     // move too; in the software frame they blended against nothing (a black halo).
-    if (g_hwMap && g_mapDraws && mode >= 0 && mode <= 3 && hw_image(pData, x, y, mode, pPalette, 0x808080)) return 1;
+    // Not the in-game UI's (hs_drawing_ui, set around DRAW_UI): those belong over the map,
+    // and the hireling portrait (mode 1) went under the HUD with the ground through it.
+    if (g_hwMap && g_mapDraws && !hs_drawing_ui && mode >= 0 && mode <= 3 && hw_image(pData, x, y, mode, pPalette, 0x808080)) return 1;
     return g_soft.nfpDrawImage(pData, x, y, gamma, mode, pPalette);
 }
 void __fastcall DrawShiftedImage(D2GfxDataStrc* pData, int x, int y, DWORD gamma, DRAWMODE mode, GLOBALPALLETE table) {
@@ -195,7 +198,7 @@ void __fastcall DrawShiftedImage(D2GfxDataStrc* pData, int x, int y, DWORD gamma
     g_n.mode[(int)mode & 15]++;
     note_table((const void*)(uintptr_t)(0x10000u + (unsigned)table));  // a table number, kept apart from pointers
     if (g_hwFrame && hw_image(pData, x, y, (int)mode, nullptr, tint_of((int)table))) return;
-    if (g_hwMap && g_mapDraws && (int)mode >= 0 && (int)mode <= 3 && !table && hw_image(pData, x, y, (int)mode, nullptr, 0x808080)) return;
+    if (g_hwMap && g_mapDraws && !hs_drawing_ui && (int)mode >= 0 && (int)mode <= 3 && !table && hw_image(pData, x, y, (int)mode, nullptr, 0x808080)) return;
     g_soft.nfpDrawShiftedImage(pData, x, y, gamma, mode, table);
 }
 void __fastcall DrawVerticalCropImage(D2GfxDataStrc* a, int b, int c, int d, int e, int f) {

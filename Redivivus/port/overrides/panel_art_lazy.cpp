@@ -211,8 +211,21 @@ HS_SC void UI_LoadAllPanelAssets() {
 }
 }  // namespace D2Client::UI::ui
 
+// While DRAW_UI runs, the renderer keeps blended images in the software frame
+// (overrides/renderer_ps2.cpp): the hireling portrait is drawn in mode 1, and on
+// the GS it went under the HUD with the ground showing through it.
+extern "C" int hs_drawing_ui;
+int hs_drawing_ui;
+namespace {
+struct InUi {
+    InUi() { hs_drawing_ui = 1; }
+    ~InUi() { hs_drawing_ui = 0; }
+};
+}  // namespace
+
 namespace D2Client::UI::Draw {
 HS_FC void DRAW_UI(D2GameViewStrc* view) {
+    InUi inUi;
     if (!on()) return hs_orig_DRAW_UI(view);
     for (Art& a : g_art) {
         if (a.get()) a.freed = false;  // loaded, by the game or by us

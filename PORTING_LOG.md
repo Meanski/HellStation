@@ -2858,3 +2858,23 @@ paths); the benchmark fight is 94.5-97.3 s for 95.9-97.3 and its long frames 28-
   at a fixed point of every frame can be sampled far beyond its cost. Small entries in
   these profiles are not to be trusted; the seeded benchmark is the measure.
 
+
+## 2026-12-04 (afternoon): the mercenary portrait under the ground; its popup in every game
+
+In short: the hireling portrait was drawn on the GS under the HUD, with the ground showing
+through it, until a waypoint; it is drawn in software again. The once-only "your
+hireling" popup opened the mercenary's inventory in every game; it is marked shown.
+
+- **The portrait** (seen by the owner on first entering a game; whole after a waypoint,
+  and whole with `sw-renderer`): `HIRELING_DrawPortraitIcon` (UI/Hireables.cpp) draws it
+  in draw mode 1 (`DRAW_TRANSPARENT`). On the map the renderer sends modes 0-3 to the GS as
+  blended sprites, under the software frame, so the portrait went under the HUD layer, half
+  transparent, with the ground through its index-0 pixels. Images drawn from `DRAW_UI` now
+  stay in the software frame (`hs_drawing_ui`, set by the `DRAW_UI` wrap in
+  `overrides/panel_art_lazy.cpp`, read by `overrides/renderer_ps2.cpp`). Checked in
+  PCSX2 with the GS ground on: the portrait whole on first load.
+- **The popup**: `UI_InitializeHirelingIconsUI` reads `PopupHireling` from the registry,
+  and if it isn't set, `UI_DrawHireableIcons` opens the mercenary's inventory and writes
+  it. The port's registry lives only for a session, so the panel opened (and its 137 KiB
+  of art loaded) in every game with a mercenary. It is seeded as 1
+  (`win32/system.cpp`). Checked: no mercenary panel on entry.
