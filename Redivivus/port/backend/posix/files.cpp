@@ -4,6 +4,8 @@
 
 #include <cctype>
 #include <cerrno>
+#include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -44,6 +46,18 @@ bool on_disc(const std::string& path) { return path.compare(0, 7, "cdrom0:") == 
 // every read is a round trip to the IOP and the USB driver (2 FPS in town, reading the
 // game's sector-sized reads one by one).
 bool on_usb(const std::string& path) { return path.compare(0, 4, "mass") == 0; }
+}  // namespace
+// A test bench for the stick's speed where there is no stick (PCSX2, whose host: answers
+// at once): with a file slow-stick beside the ELF (backend/ps2/main.cpp) the archives are
+// read through the USB windows and every fill sleeps this many ms, the console's measured
+// 26 ms for 16 KiB (PORTING_LOG, 2026-12-04 (late)).
+extern "C" { int hs_slow_stick_ms; }
+namespace {
+bool like_usb(const std::string& path) {
+    if (on_usb(path)) return true;
+    if (!hs_slow_stick_ms || path.size() < 4) return false;
+    return !strcasecmp(path.c_str() + path.size() - 4, ".mpq");
+}
 std::string disc_name(const std::string& path) {
     std::string name = path.substr(7);
     while (!name.empty() && (name[0] == '/' || name[0] == '\\')) name.erase(0, 1);
@@ -119,6 +133,7 @@ Window* window_for(Pool& pool, int fd, int64_t block) {
         if (r <= 0) break;
         got += (uint32_t)r;
     }
+    if (hs_slow_stick_ms && &pool == &g_usbPool) hs_sleep_ms((uint32_t)hs_slow_stick_ms);
     pool.fills++;
     pool.fillMs += hs_ticks_ms() - t0;
     lru->fd = fd;
@@ -288,6 +303,28 @@ int hs_path_resolve(const char* path, char* out, size_t outSize) {
     return 0;
 }
 
+// A record of every read, for replaying against cache designs off line
+// (tools/port/readtrace-sim.py): a file read-trace beside the ELF turns it on
+// (backend/ps2/main.cpp) and the lines go to read-trace.txt there: "o fd size path" for
+// an open, "r ms thread fd offset bytes" for a read. Positions are tracked here.
+extern "C" { int hs_read_trace; }
+namespace {
+int64_t g_tracePos[64];
+int g_traceFd = -1;
+char g_traceBuf[8192];
+uint32_t g_traceLen;
+void trace_line(const char* fmt, ...) {
+    if (g_traceFd < 0) g_traceFd = open("host:read-trace.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (g_traceLen > sizeof g_traceBuf - 320) {
+        if (g_traceFd >= 0) write(g_traceFd, g_traceBuf, g_traceLen);
+        g_traceLen = 0;
+    }
+    va_list ap;
+    va_start(ap, fmt);
+    g_traceLen += (uint32_t)vsnprintf(g_traceBuf + g_traceLen, 300, fmt, ap);
+    va_end(ap);
+}
+}  // namespace
 int hs_file_open(const char* path, int access, int disposition) {
     if (path && std::strlen(path) > 1024) {  // as in resolve
         hs_log("files: open of a %u-byte path at %p", (unsigned)std::strlen(path), (const void*)path);
@@ -329,7 +366,7 @@ int hs_file_open(const char* path, int access, int disposition) {
     if (fd < 0) return fail();
     struct stat st;
     if (!on_card(p) && !on_disc(p) && fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) { close(fd); t_err = HS_ERR_ACCESS; return -1; }
-    if ((on_disc(p) || (on_usb(p) && (flags & O_ACCMODE) == O_RDONLY)) && fd < 64) {  // read through the windows (above)
+    if ((on_disc(p) || (like_usb(p) && (flags & O_ACCMODE) == O_RDONLY)) && fd < 64) {  // read through the windows (above)
         DiscGuard g;
         off64_t end = lseek64(fd, 0, SEEK_END);
         lseek64(fd, 0, SEEK_SET);
@@ -338,6 +375,11 @@ int hs_file_open(const char* path, int access, int disposition) {
         if (on_disc(p) && hs_disc_cache_find && hs_disc_cache_find(p.c_str() + 7, &lsn, &size) && size == (uint32_t)g_discFiles[fd].size)
             g_discFiles[fd].lsn = lsn;
         forget_windows(g_discFiles[fd].pool, fd);
+    }
+    if (hs_read_trace && fd < 64 && (flags & O_ACCMODE) == O_RDONLY) {
+        g_tracePos[fd] = 0;
+        DiscGuard g;
+        trace_line("o %d %lld %s\n", fd, (long long)hs_file_size(fd), p.c_str());
     }
     t_err = 0;
     return fd;
@@ -357,6 +399,13 @@ int64_t hs_file_read(int fd, void* buf, uint32_t n) {
     uint32_t t0 = hs_ticks_ms();
     int64_t r = file_read_impl(fd, buf, n);
     hs_block_note(0, hs_ticks_ms() - t0, r > 0 ? (uint32_t)r : 0);
+    if (hs_read_trace && fd >= 0 && fd < 64) {
+        DiscFile* f = disc_file(fd);
+        int64_t at = f ? f->pos - (r > 0 ? r : 0) : g_tracePos[fd];
+        if (!f && r > 0) g_tracePos[fd] += r;
+        DiscGuard g;
+        trace_line("r %u %d %d %lld %u\n", (unsigned)t0, (int)hs_thread_id(), fd, (long long)at, (unsigned)n);
+    }
     return r;
 }
 static int64_t file_read_impl(int fd, void* buf, uint32_t n) {
@@ -395,6 +444,7 @@ int64_t hs_file_seek(int fd, int64_t offset, int whence) {
         return to;
     }
     off64_t r = lseek64(fd, offset, whence == 0 ? SEEK_SET : whence == 1 ? SEEK_CUR : SEEK_END);
+    if (r >= 0 && fd >= 0 && fd < 64) g_tracePos[fd] = r;
     return r < 0 ? fail() : r;
 }
 

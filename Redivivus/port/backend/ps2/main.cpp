@@ -286,7 +286,7 @@ static void boot_trace(const char* fmt, ...) {
 
 extern "C" bool hs_ps2_usb_mount(const char* dir);  // usb.cpp
 extern "C" void hs_ps2_usb_check(const char* dir);
-extern "C" int hs_keep_background_sprite_loads, hs_sync_sprite_loads;
+extern "C" int hs_keep_background_sprite_loads, hs_sync_sprite_loads, hs_read_trace, hs_sprite_async_off, hs_slow_stick_ms;
 extern "C" int hs_gs_renderer, hs_gs_menus;  // video.cpp
 int main(int argc, char** argv) {
     g_bootTrace = !(argc > 0 && argv[0] && !__builtin_strncmp(argv[0], "host:", 5));
@@ -398,6 +398,12 @@ int main(int argc, char** argv) {
     {  // a test switch (overrides/dcc_timing.cpp); with no host the open just fails
         int fd = open("host:sprite-async", O_RDONLY);
         if (fd >= 0) { close(fd); hs_keep_background_sprite_loads = 1; hs_log("test: background sprite loads kept (sprite-async)"); }
+        fd = open("host:sprite-wait", O_RDONLY);  // overrides/sprite_async.cpp
+        if (fd >= 0) { close(fd); hs_sprite_async_off = 1; hs_log("test: sprites loaded when first drawn, the frame waiting (sprite-wait)"); }
+        fd = open("host:slow-stick", O_RDONLY);  // backend/posix/files.cpp
+        if (fd >= 0) { close(fd); hs_slow_stick_ms = 26; hs_log("test: archives read at a USB stick's speed, 26 ms for 16 KiB (slow-stick)"); }
+        fd = open("host:read-trace", O_RDONLY);  // backend/posix/files.cpp
+        if (fd >= 0) { close(fd); hs_read_trace = 1; hs_log("test: every file read recorded in read-trace.txt (read-trace)"); }
         fd = open("host:sprite-sync", O_RDONLY);
         if (fd >= 0) { close(fd); hs_sync_sprite_loads = 1; hs_log("test: sprite loads on the asking thread (sprite-sync)"); }
     }

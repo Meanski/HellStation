@@ -150,6 +150,21 @@ uint64_t g_l2HitTicks, g_l2HitBytes, g_l2StoreTicks;
 }  // namespace
 
 extern "C" { extern volatile int hs_sprite_main_thread, hs_sprite_main_depth; }  // sprite_frame_check.cpp
+// overrides/sprite_async.cpp: bytes read in the background for a sprite load the game is
+// now making, and for a sprite file's header.
+extern "C" {
+const uint8_t* hs_sprite_async_take(const char* path, uint32_t offset, uint32_t size, uint32_t* got);
+void hs_sprite_async_release(const uint8_t* buf);
+void hs_sprite_async_fed(void);
+void hs_sprite_async_frame(void);
+extern const uint8_t* hs_sprite_header_feed;
+extern uint32_t hs_sprite_header_size, hs_sprite_header_pos;
+extern int hs_sprite_header_thread;
+}
+namespace {
+struct Feed { const uint8_t* buf; uint32_t size; int thread; };
+Feed g_feed;
+}  // namespace
 // For comparing: a file named sprite-async beside the ELF (host: boots) leaves them in the background.
 extern "C" { int hs_keep_background_sprite_loads; }
 
@@ -222,6 +237,7 @@ extern "C" void hs_sprite_frame_boundary(void) {
                hs_sync_sprite_loads ? "; off: sprite-sync" : "");
     }
     hs_sprite_decodes_run();
+    hs_sprite_async_frame();
     static unsigned s_frames;
     if (++s_frames % 1000 == 0 && (g_jobsRun || g_jobsDirect))
         hs_log("sprite loads: %u decodes handed to the drawing thread, %u run where they finished", g_jobsRun, g_jobsDirect);
@@ -483,8 +499,19 @@ HS_CODEC_CC D2AsyncData_Line0x128* STRUCT_AllocAsyncData_Line0x128(D2PoolManager
         if (s_raw++ < 96) hs_log("sprite cache: kept as read: %s, %u KiB from offset %u", szText1 ? szText1 : "?",
                                  (unsigned)(nReadSize >> 10), (unsigned)nFileOffset);
     }
+    // A sprite load whose bytes were read in the background (sprite_async.cpp): its read
+    // below is handed them.
+    const uint8_t* fed = nullptr;
+    if (!bAsync && !pReadBuffer && szText1 && (int)nReadSize > 0 && (nLine == 0x369 || nLine == 0x379)) {
+        fed = hs_sprite_async_take(szText1, nFileOffset, (uint32_t)nReadSize, nullptr);
+        if (fed) g_feed = {fed, (uint32_t)nReadSize, (int)hs_thread_id()};
+    }
     D2AsyncData_Line0x128* r = hs_orig_STRUCT_AllocAsyncData(pMemory, szText1, bAsync, nFileOffset, nReadSize, pReadBuffer,
                                                               pCallback, nPriority, szText2, nLine);
+    if (fed) {
+        g_feed.buf = nullptr;
+        hs_sprite_async_release(fed);
+    }
     if (g_pre.on && g_pre.thread == (int)hs_thread_id()) {  // the decode never came: give the frames back
         g_pre.on = false;
         hs_FreeServerMemory(pMemory, g_pre.out, (char*)"dcc_timing.cpp", __LINE__, 0);
@@ -504,6 +531,20 @@ HS_CODEC_CC int ERRORMANAGER_FReadFile(D2MPQFileStrc* pFileHandle, void* pOutput
         g_pre.skipArmed = false;
         g_pre.unread = pOutputBuffer;
         g_pre.file = pFileHandle;
+        if (pBytesRead) memcpy(pBytesRead, &nBytesToRead, sizeof nBytesToRead);
+        return 1;
+    }
+    if (g_feed.buf && g_feed.thread == (int)hs_thread_id() && !lpOverlapped && pOutputBuffer && nBytesToRead == g_feed.size) {
+        memcpy(pOutputBuffer, g_feed.buf, nBytesToRead);
+        g_feed.buf = nullptr;
+        if (pBytesRead) memcpy(pBytesRead, &nBytesToRead, sizeof nBytesToRead);
+        hs_sprite_async_fed();
+        return 1;
+    }
+    if (hs_sprite_header_feed && hs_sprite_header_thread == (int)hs_thread_id() && !lpOverlapped && pOutputBuffer &&
+        hs_sprite_header_pos + nBytesToRead <= hs_sprite_header_size) {
+        memcpy(pOutputBuffer, hs_sprite_header_feed + hs_sprite_header_pos, nBytesToRead);
+        hs_sprite_header_pos += nBytesToRead;
         if (pBytesRead) memcpy(pBytesRead, &nBytesToRead, sizeof nBytesToRead);
         return 1;
     }

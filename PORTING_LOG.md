@@ -2987,3 +2987,83 @@ don't yet. Tried, measured in PCSX2, backed out; notes for the next attempt.
   or prefetch: the sprites of the monsters a level can hold, read into the IOP's spare
   memory at the loading screen (USB boots leave ~1 MB there with the second sprite cache
   off), so the synchronous loads hit memory.
+
+## 2026-12-04 (midnight): sprites read in the background; what the stutter is made of
+
+In short: at the stick's measured speed, walking to the waypoint and arriving in the
+Black Marsh is 30.1 s for 750 frames with 3 frames of 80 ms and up, against 39.0 s with
+31 (23 of them 200 ms or more): a sprite that isn't in memory is now read on a loader
+thread while the game goes on drawing, and appears a few frames later. Measured in
+PCSX2 with its reads slowed to the console's 26 ms for 16 KiB; **not yet run on the
+console**.
+
+- **Measured first** (`read-trace` beside the ELF records every file read;
+  `tools/port/readtrace-sim.py` replays the record against cache designs at the stick's
+  speed, 8 ms + 1.125 ms a KiB a transfer). A 200 s run, town to a Black Marsh fight:
+  10,797 archive reads, 29 MB asked. Waits the game would see on the stick: 67 s with
+  today's 16 x 16 KiB windows; 57 s with 56 windows on the IOP; 55 s with the music
+  stream kept out of them (it reads 32 KiB/s all the time, through the same windows);
+  59-62 s reading 2-8 windows ahead in the background (worse: what is read ahead is
+  wrong half the time and the next read waits for it); 45 s reading exactly what is
+  asked in one transfer with 900 KiB kept; **38 s with a cache that forgets nothing**.
+  Fetching a monster's other files when its first is touched: no gain in 900 KiB.
+  No design at the storage level fixes it: most of what is read is new.
+- **What is read** (the record's offsets mapped to file names through the archives'
+  tables): walking, 60 s: tiles 916 KiB, the player's sprites 602, monsters' 440,
+  missiles and overlays 257, sounds 182. The fight, 40 s: monsters' sprites 2,044 KiB,
+  sounds 770, the player's 618, tiles 447, missiles and overlays 187. Sprites are 58%
+  and 70%. A sprite file is small: a Fallen's 46 files are 745 KiB, the Sorceress's 43
+  are 760 KiB. Monsters' DCCs are stored uncompressed in d2data.mpq; the player's are
+  compressed (Storm reads a sector table for each open handle before the data).
+- **Why the 2026-12-04 attempt lost auras**: `GFXUTIL_GetOverlayFrameDelay` asks for an
+  overlay's sprite once, for its length, and gives it one frame of life when told "not
+  loaded". The game never draws a sprite that isn't ready (its own background loads
+  are waited for when the draw comes), so "not ready" is only safe where the question
+  is asked again every frame: in the world draw.
+- **What it does now** (`overrides/sprite_async.cpp`; a file `sprite-wait` turns it
+  off): inside `ViewDraw2`, a request for a sprite that isn't in the sprite cache is
+  worked out before the game sees it, the way the game would (header entry, hash, the
+  direction's bytes), and its file is read by a loader thread through Storm: whole if
+  it is 64 KiB or less (every facing of that layer and its header in one read), else
+  the one direction. The request answers "not loaded" until then; the draw paths draw
+  nothing and ask again next frame. When the bytes are in, the game's own load runs
+  and its read is handed them (the read wraps in `dcc_timing.cpp`); the decode is on
+  the drawing thread as always. Nothing half-loaded is in the game's cache. Files stay
+  held, up to 512 KiB, least recently asked-for out: the player turning, or a sprite
+  decoded again after the sprite cache dropped it, reads nothing. Requests outside the
+  world draw load at once as before.
+- **One direction a read first, then whole files**: per direction it was 148 reads of
+  1.3 KiB at 44 ms each in the first 250 frames, half of them dropped unclaimed (the
+  player had turned); whole files: 37 reads, 611 KiB, 3.0 s, and then none for
+  stretches of 250 frames with 27-63 loads served from what was held. The marsh
+  stretch: 10 frames of 80 ms and up for 750, against 20 per direction.
+- **Memory, two tiers**: files are held only while the heap is roomy (the rule sprite
+  blocks follow: 1.5 MB free and a 768 KiB piece left over), and the heap's last resort
+  gives them back first. The five-act route showed that is rare after Act 1: with that
+  rule alone the loader held nothing in 35 of 56 reports and 1,539 sprites went the old
+  way. So with the heap tight only the bytes being drawn are read in the background (a
+  header's 143 bytes, then one direction, a few KiB) and freed once the game has them;
+  the game's own blocking load is the last fallback (under 384 KiB free). While the
+  heap holds its largest block back for an act's big files it reports no room; the
+  small reads go ahead then (a first version didn't, and 2,082 sprites of a five-act
+  route loaded the old way).
+- **Checked**: towns and field areas of Acts 1-4 by waypoint with the final build at
+  PCSX2's own speed: 10,750 frames, no fault, 912 background reads (833 of them the
+  small kind), 830 loads handed to the game, none the old way. Two faults of the
+  tight tier found on the way and fixed: a failed read kept under the wrong key filled
+  the table (new sprites stopped appearing for up to a minute), and a file shorter than
+  a header's most (62-byte layer files, from Act 3 on) was queued for ever. At the
+  stick's speed after an act change (tight tier): the Black Marsh, 1,750 frames, 34 of
+  80 ms and up, 4.5 s waited; no run the old way on that route to set beside it. The
+  route driver's five-act mode no longer gets through fights: the test save's right
+  button isn't Teleport now, so it can't get back to the waypoint.
+  The Linux build links (import and wrap checks pass); there the game's behaviour is
+  kept (the code is EE only), so the sanitizer sweep doesn't cover it.
+- **A test bench**: a file `slow-stick` beside the ELF sends the archives through the
+  USB windows with 26 ms slept for every fill, and turns the IOP's sprite cache off as
+  a USB boot does: PCSX2 then hitches the way the console does (the old way, the walk
+  to the waypoint had 31 long frames; PCSX2's own reads gave 3).
+- **Left in the hitches**: tiles and sounds, still loaded on the spot (in the new run
+  the long frames are waits with no decode in them), and the first load of a game.
+  Layers of one unit arrive separately, so a new unit can be drawn in parts for a few
+  frames; a unit changing to an animation never seen can blink for a frame or two.

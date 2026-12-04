@@ -8,15 +8,28 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-04 (midnight): sprites load in the background; needs its first console run.**
+A sprite that isn't in memory is read by a loader thread while the game keeps drawing and
+appears a few frames later (`overrides/sprite_async.cpp`; a file `sprite-wait` turns it
+off). In PCSX2 slowed to the stick's speed (a file `slow-stick` beside the ELF: use it
+for every storage change before asking for the console) the walk to the waypoint went
+from 31 long frames to 3. **Not yet run on the console.** What still hitches: tiles and
+sounds, loaded on the spot (tiles are 37% of what walking reads, sounds 19% of a fight),
+then units drawn in parts for a few frames. Next: the console run; tiles of the rooms
+ahead read in the background; a monster's sounds; the held files moved to the IOP's
+spare ~1 MB (on the retail heap there is rarely room to hold them after Act 1, so
+turning re-reads). `tools/port/readtrace-sim.py` replays a recorded run (`read-trace`
+beside the ELF) against storage designs: no cache or read-ahead at that level fixes it
+(PORTING_LOG, 2026-12-04 (midnight)).
+
 **2026-12-04 (night): it runs on the owner's real PS2 (SCPH-70002).** Over ps2link and
 from a USB stick (`mass:/HELLSTATION/d2.elf` from uLaunchELF; `tools/port/make-usb.sh`;
 a host boot with a file `usb-data` reads data from the stick with the log on the network).
 Misaligned accesses PCSX2 allowed are fixed at the busiest sites and done in software
 elsewhere (`backend/ps2/unaligned.cpp`, ranked in the frame log). OPL hangs at boot
-(`sbv_patch_fileio`). **The open problem is stutter while moving**: every sprite load is
-synchronous and the stick reads ~620 KB/s, ~26 ms per 16 KiB. A loader-thread attempt
-was backed out (monsters and overlays never drawn): PORTING_LOG, 2026-12-04 (late), has
-what was learned and the two next options. ps2client: the current ps2dev master gets no
+(`sbv_patch_fileio`). **The open problem was stutter while moving**: every sprite load was
+synchronous and the stick reads ~620 KB/s, ~26 ms per 16 KiB (a first loader-thread
+attempt was backed out; the paragraph above is the second). ps2client: the current ps2dev master gets no
 answer from the 2024 ps2link release; use one built from commit f716ada.
 
 **2026-12-02 (end of day): the direction is a hardware renderer (the owner's decision).**

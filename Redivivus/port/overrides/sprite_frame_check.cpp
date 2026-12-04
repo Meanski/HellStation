@@ -56,8 +56,16 @@ int load_watched(D2GfxDataStrc* g, int32_t bCheckOnly, int32_t bLoadAsCel, int* 
 }
 }  // namespace
 
+// overrides/sprite_async.cpp: while the world is drawn, a sprite that isn't in memory
+// is read in the background and this request answers "not loaded" until it is.
+extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData);
+
 namespace D2CMP::SRC::SpriteCache {
 int __stdcall SPRITECACHE_GetOrLoadSprite(D2GfxDataStrc* pGfxData, int32_t bCheckOnly, int32_t bLoadAsCel) {
+    if (pGfxData && !bCheckOnly && !pGfxData->pDC6 && hs_sprite_defer(pGfxData)) {
+        pGfxData->pDC6Block = nullptr;
+        return 0;
+    }
     int stale;
     int r = load_watched(pGfxData, bCheckOnly, bLoadAsCel, &stale);
     if (stale < 0) {

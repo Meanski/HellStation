@@ -99,6 +99,8 @@ set(HS_PORT_OVERRIDES
     "D2Lang|-|_ZN6D2Lang8StrTable8strtableL24STRTABLE_FindStringByKeyEPPtPhS3_P24D2StringTableTblFileStrc=hs_D2Lang_STRTABLE_FindStringByKey"
     # The sprite cache's DC6 frame finder, without its misaligned word read (overrides/dc6_frames.cpp).
     "D2CMP|-|_ZN5D2CMP3SRC11SpriteCacheL26SPRITECACHE_FindFrameBlockEP13D2GfxDataStrcPhP20D2CelDecodeStateStrc=hs_D2CMP_SPRITECACHE_FindFrameBlock"
+    # What a sprite request would read, worked out ahead of the game (overrides/sprite_async.cpp).
+    "D2CMP|-|_ZN5D2CMP3SRC11SpriteCacheL22SPRITECACHE_FindOrLoadEPcP13D2GfxDataStrc=hs_D2CMP_SPRITECACHE_FindOrLoad,_ZN5D2CMP3SRC11SpriteCacheL19SPRITECACHE_LoadDC6EPcP13D2GfxDataStrcS2_=hs_D2CMP_SPRITECACHE_LoadDC6,_ZN5D2CMP3SRC11SpriteCacheL19SPRITECACHE_LoadDCCEPcS2_P13D2GfxDataStrc=hs_D2CMP_SPRITECACHE_LoadDCC,_ZL14gaGfxHashTable=hs_D2CMP_gaGfxHashTable"
     # MPQ block decryption a word at a time at any address (overrides/storm_decrypt.cpp).
     "Storm|-|_ZN5Storm6Source5SFileL13SFILE_DecryptEjPjj=hs_Storm_SFILE_Decrypt,_ZL21g_pStormMpqCryptTable=hs_Storm_CryptTable"
     # Sector decompression from an aligned copy (overrides/storm_decompress.cpp).
@@ -171,6 +173,8 @@ set(HS_PORT_WRAPS
     # No sprite preloading on a small-RAM target (overrides/sprite_precache_off.cpp).
     "D2Client|Source/D2Client/Engine/Gfx.cpp|_ZN8D2Client6Engine3Gfx17GFX_InitCofSystemEi"
     "D2Client|Source/D2Client/Engine/Gfx.cpp|_ZN8D2Client6Engine3Gfx27ANIM_ResetMonsterFrameCacheEP10D2UnitStrc"
+    # The world draw, marked: sprite requests made inside it may be read in the background (overrides/sprite_async.cpp).
+    "D2Client|Source/D2Client/GAME/View.cpp|_ZN8D2Client4GAME4View9ViewDraw2EP14D2GameViewStrc"
     # A long warp of the player empties the caches as an act change does (overrides/act_change_flush.cpp).
     "D2Client|Source/D2Client/UNIT/CUnit.cpp|_ZN8D2Client4UNIT5CUnit29CLIENT_TeleportUnitToPositionEP10D2UnitStrciii"
     # Which rooms hold tile libraries, so unused ones can go at an act change (overrides/tile_library_trim.cpp).

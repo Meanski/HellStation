@@ -9,6 +9,7 @@
 
 int hs_ps2_load_iop_module(void);  // audio.cpp
 
+extern "C" int hs_slow_stick_ms;  // backend/posix/files.cpp: PCSX2 standing in for the console
 namespace {
 SifRpcClientData_t g_client;
 uint32_t g_rpc[HSL_RPC_BUFFER / 4] __attribute__((aligned(64)));
@@ -33,7 +34,7 @@ bool ready() {
     // Off when the game data is on a USB stick: this ring takes all but 192 KiB of the
     // IOP's free memory, and the USB drivers allocate as they go (a sprite decoded from
     // the stick came back with a garbage size, 2026-12-04, under test).
-    if (!__builtin_strncmp(hs_data_dir(), "mass", 4)) {
+    if (!__builtin_strncmp(hs_data_dir(), "mass", 4) || hs_slow_stick_ms) {
         hs_log("l2: off (game data on USB)");
         return false;
     }

@@ -355,6 +355,7 @@ extern "C" void hs_tile_cache_give_way(void) {
 // A freed tile is decoded again when next drawn; a freed library is loaded again by
 // the room that wants it.
 extern "C" { extern const char* volatile hs_fog_request_file; extern volatile int hs_sprite_main_thread; }
+extern "C" uint32_t hs_sprite_async_trim(void);
 extern "C" int hs_heap_last_resort(size_t n) {
     static bool s_in;
     static unsigned s_times;
@@ -364,6 +365,16 @@ extern "C" int hs_heap_last_resort(size_t n) {
     // filling is already the newest in the list, with no buffer yet. It stays.
     int keep = file && strstr(file, "LRUCache") ? 1 : 0;
     s_in = true;
+    // First the sprite files held for the background loads (sprite_async.cpp): nothing
+    // is decoded again for losing them, they are only read again.
+    if (uint32_t held = hs_sprite_async_trim()) {
+        static unsigned s_held;
+        if (s_held++ < 12 || s_held % 50 == 0)
+            hs_log("heap: a %u KiB request (%s) found no room: %u KiB of sprite files held for background loads given back, "
+                   "trying again (%u times)", (unsigned)(n >> 10), file ? file : "not Fog's", (unsigned)(held >> 10), s_held);
+        s_in = false;
+        return 1;
+    }
     unsigned libs = hs_tile_libraries_trim(1);
     D2LRUCacheStrc* c = &hs_D2CMP_gSpriteCacheLru;
     int before = c->pNodeBuffer ? c->nBytesUsed : 0, guard = 0;
