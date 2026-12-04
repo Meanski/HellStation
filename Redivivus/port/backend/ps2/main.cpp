@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <debug.h>
 #include <kernel.h>
 #include <libmc.h>
 #include <loadfile.h>
@@ -234,7 +235,10 @@ static void prepare_memory_card() {
     mcGetInfo(0, 0, &type, &free, &format);
     mcSync(0, nullptr, &ret);
     hs_log("memory card: slot 1 type %d, %s, %d KiB free (result %d)", type, format ? "formatted" : "unformatted", free, ret);
-    if (type == MC_TYPE_PS2 && !format) {
+    // Format only a card the driver says is new and unformatted (mcSync's -2). With
+    // rom0:MCSERV the format flag is inferred from that result (libmc.h), and a card whose
+    // state didn't read right must never be wiped: it holds the player's FreeMcBoot.
+    if (type == MC_TYPE_PS2 && ret == -2) {
         mcFormat(0, 0);
         mcSync(0, nullptr, &ret);
         hs_log("memory card: formatted slot 1 (result %d)", ret);
@@ -264,27 +268,55 @@ static void check_delete() {
     if (left && S_ISDIR(st.st_mode)) rmdir(path);
 }
 
+// A boot that isn't over host: (a disc or a loader like OPL) shows its first steps on
+// screen, until the game's own display takes over: without a host there is no log until
+// the memory card is ready, and an OPL boot stopped before that with a black screen.
+static bool g_bootTrace;
+static void boot_trace(const char* fmt, ...) {
+    if (!g_bootTrace) return;
+    char buf[160];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    scr_printf("%s\n", buf);
+}
+
 extern "C" int hs_keep_background_sprite_loads;
 extern "C" int hs_gs_renderer, hs_gs_menus;  // video.cpp
 int main(int argc, char** argv) {
+    g_bootTrace = !(argc > 0 && argv[0] && !__builtin_strncmp(argv[0], "host:", 5));
+    if (g_bootTrace) {
+        init_scr();
+        boot_trace("HellStation: booted from %s", argc > 0 && argv[0] ? argv[0] : "(no argv[0])");
+    }
     SifInitRpc(0);
+    boot_trace("patching the file module");
     s_fileioPatch = sbv_patch_fileio();
+    boot_trace("  done (%d)", s_fileioPatch);
     // Booted from a disc, argv[0] is cdrom0:\HS.ELF;1 (SYSTEM.CNF's BOOT2).
     g_fromDisc = argc > 0 && argv[0] && !__builtin_strncmp(argv[0], "cdrom0:", 7);
     if (g_fromDisc) {
         SifInitRpc(0);
+        boot_trace("loading SIO2MAN");
         int sio = hs_ps2_load_sio2man();
+        boot_trace("  %d; loading MCMAN", sio);
         int mc = SifLoadModule("rom0:MCMAN", 0, nullptr);
+        boot_trace("  %d; loading MCSERV", mc);
         int mcs = SifLoadModule("rom0:MCSERV", 0, nullptr);
+        boot_trace("  %d; checking the memory card", mcs);
         hs_log("HellStation (ps2): booted from the disc; memory card modules %d %d %d", sio, mc, mcs);
         prepare_memory_card();
     }
+    boot_trace("opening the log");
     start_log(g_fromDisc);
+    boot_trace("  done");
     hs_crash_install();
     hs_install_terminate_handler();
     hs_lwlr_probe();
     hs_memcpy_selftest();
     hs_log("HellStation (ps2) starting, data dir: %s", hs_data_dir());
+    boot_trace("data from %s; looking for d2data.mpq", hs_data_dir());
     if (g_fromDisc) hs_log("FILEIO check: patch %s", s_fileioPatch == 0 ? "applied" : "FAILED");
     else check_delete();
     {
@@ -304,6 +336,7 @@ int main(int argc, char** argv) {
         ee_thread_status_t st;  // the game's main thread: threads raised above it run above this
         if (ReferThreadStatus(GetThreadId(), &st) >= 0) hs_ps2_main_priority = st.current_priority;
     }
+    boot_trace("starting the game");
     hs_ee_paint_main_stack();
     // The software (GDI) renderer is the one the port presents; it's the game's
     // windowed mode, -w. A loader may pass its own arguments instead.
