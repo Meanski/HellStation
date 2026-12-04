@@ -2951,3 +2951,39 @@ on the drawing thread, and each read from the stick takes ~10 ms.
   hands its decode to the drawing thread (`overrides/dcc_timing.cpp`), the foundation for
   bringing preloading back. USB files read through 8 x 64 KiB windows of their own, with
   hits, fills and the stick's speed in the frame log.
+
+## 2026-12-04 (late): the stick's speed measured; background sprite loads tried and backed out
+
+In short: the USB stick reads at ~620 KB/s in 16 KiB pieces (seeking 12% of it), entering
+town reads 6.9 MB in 26 s, and every one of the game's sprite loads is synchronous: a
+load can't leave the drawing thread without the draw paths learning to wait, which they
+don't yet. Tried, measured in PCSX2, backed out; notes for the next attempt.
+
+- **The stick**: 16 x 16 KiB windows: 1,017 fills entering town in 26.1 s, 3.1 s of it in
+  seeks; 622 KB/s. 8 x 64 KiB read 43 MB to give the game 8 MB (64 s). The bound is the
+  stick's throughput on the PS2's USB 1.1, not FAT seeking in the 250-350 MB archives.
+- **Every sprite load is synchronous**: tallied by source line through
+  `STRUCT_AllocAsyncData`, a run through town and a fight made 531 loads from
+  SpriteCache.cpp:0x369 (`SPRITECACHE_LoadCelFileAndCache`, `bAsync = 0`) and none from the
+  background path (0x3da, taken only for entries with `dwCacheFlags & 2`). Turning the
+  client's preloading back on (`sprite_precache_off.cpp` off) added no background loads.
+- **Storm doesn't read an archive's file in the background**: `SFileReadFileEx2`, for a file
+  inside an MPQ (`hFile == -1`), reads inline and sets the overlapped event without calling
+  the completion. A load converted to `bAsync = 1` completed undecoded and the player wasn't
+  drawn.
+- **A loader thread of the port's own** (the read queued from the `ERRORMANAGER_FReadFile`
+  wrap, read with `SFileSetFilePointer` + a synchronous read on a thread below the drawing
+  thread, the decode handed to the drawing thread, `ASYNCDATA_GetResult` answering nothing
+  until done, `SPRITECACHE_LoadAndCacheDC6` skipped until done by a patched entry and a
+  trampoline over its two prologue instructions, `ASYNCDATA_Free` skipping a queued decode
+  for the load it frees): the player and town NPCs drew, but overlays (auras) and, in the
+  Black Marsh, monsters loaded this way were never drawn: the draw paths that find a
+  sprite not ready the first time don't all come back for it (`SPRITECACHE_GetOrLoadSprite`
+  has separate single-frame and multi-frame branches, and the unit's own state may mark
+  it). Backed out whole; the decode hand-off to the drawing thread (committed earlier)
+  stays, unused until something loads in the background.
+- **Next for the stutter**, in order: study `SPRITECACHE_GetOrLoadSprite`'s callers and the
+  unit's gfx state for how a not-yet-loaded sprite is retried (D2 played from CD in 2000);
+  or prefetch: the sprites of the monsters a level can hold, read into the IOP's spare
+  memory at the loading screen (USB boots leave ~1 MB there with the second sprite cache
+  off), so the synchronous loads hit memory.

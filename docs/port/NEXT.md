@@ -8,6 +8,17 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-04 (night): it runs on the owner's real PS2 (SCPH-70002).** Over ps2link and
+from a USB stick (`mass:/HELLSTATION/d2.elf` from uLaunchELF; `tools/port/make-usb.sh`;
+a host boot with a file `usb-data` reads data from the stick with the log on the network).
+Misaligned accesses PCSX2 allowed are fixed at the busiest sites and done in software
+elsewhere (`backend/ps2/unaligned.cpp`, ranked in the frame log). OPL hangs at boot
+(`sbv_patch_fileio`). **The open problem is stutter while moving**: every sprite load is
+synchronous and the stick reads ~620 KB/s, ~26 ms per 16 KiB. A loader-thread attempt
+was backed out (monsters and overlays never drawn): PORTING_LOG, 2026-12-04 (late), has
+what was learned and the two next options. ps2client: the current ps2dev master gets no
+answer from the 2024 ps2link release; use one built from commit f716ada.
+
 **2026-12-02 (end of day): the direction is a hardware renderer (the owner's decision).**
 Draw tiles and sprites as GS textures instead of in software, so drawing leaves the CPU and
 the tile and sprite caches leave main RAM for the GS's 4 MB. The game draws through one
