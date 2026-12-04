@@ -2916,3 +2916,38 @@ the menus, 30 sites), and logged by address for proper fixes.
   does for MIPS: lh/lhu/lw/lwu/ld, sh/sw/sd, lwc1/swc1, in a branch delay slot too. The
   frame log names each new site and the count (`unaligned:` lines): 30 sites by the
   character screens, 280 accesses a frame in the menus; the hot ones get proper fixes.
+
+## 2026-12-04 (night): from a USB stick on the console; why it stutters there
+
+In short: the game runs from a USB stick on the SCPH-70002 (ps2sdk's USB and FAT modules
+embedded); the busiest misaligned accesses are fixed (6.9 million a game load down to
+300 thousand), and what's left is storage: the game loads sprites as they come into view,
+on the drawing thread, and each read from the stick takes ~10 ms.
+
+- **OPL**: the disc image stopped at the boot trace's "patching the file module"
+  (`sbv_patch_fileio` under OPL's IOP); without the patch a disc boot hangs in PCSX2 too,
+  at its first archive read. Not pursued: the USB path instead.
+- **USB** (`backend/ps2/usb.cpp`): iomanX, usbd, bdm, bdmfs_fatfs and usbmass_bd from
+  ps2sdk, embedded and loaded at boot; FILEIO reaches `mass:` through iomanX. Booted from
+  `mass:/FOLDER/d2.elf` the data is that folder and saves go to the card; a host boot with
+  a file `usb-data` reads its data from the stick (the log stays on the network). The stick
+  was readable 300 ms after the modules loaded; 200 random reads compared against the
+  same file over `host:` were identical. `tools/port/make-usb.sh` zips the folder.
+- **A crash on the first USB run**: a sprite decode asked for 876 MB, under the IOP's
+  second sprite cache, which takes all but 192 KiB of the IOP's free memory; with the
+  USB drivers allocating as they go it is now off when the data is on USB. Not seen since.
+- **Misaligned accesses**, ranked per site by the new report: `STRTABLE_FindStringByKey`
+  (17-byte hash nodes; 6.9 million while a game loads), the sprite cache's DC6 frame
+  finder, and the COF packs (records back to back; read for every unit every frame) now
+  have byte-safe code (`overrides/strtable_lookup.cpp`, `dc6_frames.cpp`, `cof_aligned.cpp`).
+  In town about 240 a frame remain, under a millisecond.
+- **What the stutter is**: 250 frames timed on the Mac's clock took 10.07 s against the
+  game's 10.2, so the clock is right and the game makes ~25 frames a second standing
+  still. Moving, frames wait on reads: entering town, 49 s of reads for 7.9 MB (5,040
+  calls, ~10 ms each, 160 KB/s). PCSX2's `host:` hid this. A DVD would be worse
+  per read (seeks of 100 ms and more). The game's own on-demand sprite loads are
+  synchronous (it preloads in the background, which `sprite_precache_off.cpp` turned off
+  on 2026-12-03 for its decode storms); a background load now reads on the I/O thread and
+  hands its decode to the drawing thread (`overrides/dcc_timing.cpp`), the foundation for
+  bringing preloading back. USB files read through 8 x 64 KiB windows of their own, with
+  hits, fills and the stick's speed in the frame log.

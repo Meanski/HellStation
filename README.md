@@ -5,7 +5,7 @@
 <p align="center">
   <img alt="Platform: PlayStation 2" src="https://img.shields.io/badge/platform-PlayStation%202-1f4ea0?style=for-the-badge">
   <img alt="Game: Diablo II LoD 1.14d" src="https://img.shields.io/badge/Diablo%20II-LoD%201.14d-8b1a1a?style=for-the-badge">
-  <img alt="Status: in game in 32 MB, with sound, from a disc image on PCSX2" src="https://img.shields.io/badge/status-in%20game%2C%20sound%2C%20disc%20image%20on%20PCSX2-e36209?style=for-the-badge">
+  <img alt="Status: boots and plays on a real PS2" src="https://img.shields.io/badge/status-boots%20and%20plays%20on%20a%20real%20PS2-e36209?style=for-the-badge">
   <br>
   <a href="https://github.com/Meanski/HellStation/issues"><img alt="Open issues" src="https://img.shields.io/github/issues/Meanski/HellStation?style=for-the-badge&color=6e7681"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2ea44f?style=for-the-badge"></a>
@@ -23,18 +23,21 @@
 
 ---
 
-**Diablo II: Lord of Destruction 1.14d, running natively on PlayStation 2 hardware, as emulated by
-PCSX2.** It isn't emulated, streamed or remade: it's the game's own code, compiled for the PS2's
+**Diablo II: Lord of Destruction 1.14d, running natively on PlayStation 2 hardware: a real
+console (an SCPH-70002 slim) since 4 December 2026, and PCSX2.** It isn't emulated, streamed or remade: it's the game's own code, compiled for the PS2's
 Emotion Engine, with everything a PS2 needs underneath it. That means a fake Windows, a GS
 renderer, DualShock 2 input, and a build tuned for the EE.
 
 > [!NOTE]
-> **It fits in a retail PS2's 32 MB, plays its sound on the PS2's own sound chip, and boots from a
-> disc image, as PCSX2 emulates them.** Creating a character, the Rogue Encampment and Harrogath
-> (Act 5, Hell) all run with PCSX2's Extended RAM off, with about 1 MB to spare. In November 2026
-> the project nearly stopped over memory. It hasn't run on real hardware yet, loading from the
-> disc takes about 12 s into town, and fights outside town slow down in big packs. The
-> numbers are below and in the [dev log](PORTING_LOG.md).
+> **On 4 December 2026 it booted on a real PS2** (an SCPH-70002 slim with FreeMcBoot), reading
+> the game from a USB stick: main menu, character select and the Rogue Encampment, with the
+> music on the console's own sound chip. Getting there took fixing the misaligned memory
+> accesses PCSX2 quietly allows and a real EE refuses (the rest are now done in software
+> and logged). On the console it **stutters whenever you move**: the game loads sprites
+> and sounds as they come into view, and each read from the USB stick takes about 10 ms,
+> where PCSX2's were instant. That is the work now. On PCSX2 it fits a retail PS2's 32 MB,
+> plays its sound on the PS2's sound chip and boots from a disc image. The numbers are below
+> and in the [dev log](PORTING_LOG.md).
 
 <table>
   <tr>
@@ -65,7 +68,9 @@ renderer, DualShock 2 input, and a build tuned for the EE.
 | ⚠️ | Fights outside town (Act 1, Black Marsh) run in 32 MB without running out, but big mixed packs drop to 4-10 FPS: the sprite cache is too small to hold them |
 | ❓ | Not tried yet: long sessions |
 | ✅ | Naming a character with the pad (L3+R3, then the D-pad) |
-| ⏳ | Not started: real hardware |
+| ✅ | **Boots and plays on a real PS2** (SCPH-70002, FreeMcBoot): from a USB stick by uLaunchELF ([`tools/port/make-usb.sh`](tools/port/make-usb.sh)) or over the network by ps2link; menus, town and sound work |
+| ⚠️ | On the console: stutters while moving (each read from the USB stick takes ~10 ms, and the game loads what comes into view as you walk); smooth standing still |
+| ⚠️ | On the console: the disc image through Open PS2 Loader hangs at boot (in patching the BIOS's file module) |
 
 ## Fitting in 32 MB
 
