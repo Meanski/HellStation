@@ -16,6 +16,7 @@
 // address and the report names new ones (hs_unaligned_report, from the frame log): a
 // hot one deserves a proper fix in hand-written code.
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 
 #include <ps2_debug.h>
@@ -105,12 +106,15 @@ bool branch_next(EE_RegFrame* f, uint32_t bpc, uint32_t* next) {
     return false;
 }
 
-struct Site { uint32_t epc, count; bool reported; };
-Site g_sites[64];
+struct Site { uint32_t epc, count, logged; bool reported; };
+Site g_sites[512];
 volatile uint32_t g_total, g_overflow;
 void tally(uint32_t pc) {
     g_total++;
-    for (Site& s : g_sites) {
+    // Open addressing on the address: the handler runs at exception level, so no scan of all.
+    uint32_t h = (pc >> 2) * 2654435761u;
+    for (uint32_t i = 0; i < 512; i++) {
+        Site& s = g_sites[(h + i) & 511];
         if (s.epc == pc) { s.count++; return; }
         if (!s.epc) { s.epc = pc; s.count = 1; return; }
     }
@@ -160,23 +164,31 @@ bool hs_unaligned_fix(EE_RegFrame* f) {
     return true;
 }
 
-// From the frame log: how many were done, and the sites not named before.
+// From the frame log: how many were done since the last report, and the busiest sites
+// in that time (for symbolize: tools/port/ps2.sh mips64r5900el-ps2-elf-addr2line).
 void hs_unaligned_report(void) {
-    if (!g_total) return;
     static uint32_t s_last;
     uint32_t total = g_total;
-    int named = 0;
+    if (total == s_last) return;
+    struct Top { uint32_t epc, n; } top[10] = {};
+    int sites = 0;
     for (Site& s : g_sites) {
-        if (!s.epc) break;
-        if (s.reported) continue;
-        s.reported = true;
-        if (named++ < 12) hs_log("unaligned: new site %08x (%u so far)", (unsigned)s.epc, (unsigned)s.count);
+        if (!s.epc) continue;
+        sites++;
+        uint32_t n = s.count - s.logged;
+        s.logged = s.count;
+        for (int i = 0; i < 10; i++) {
+            if (n <= top[i].n) continue;
+            for (int j = 9; j > i; j--) top[j] = top[j - 1];
+            top[i] = {s.epc, n};
+            break;
+        }
     }
-    if (total != s_last || named) {
-        int sites = 0;
-        for (Site& s : g_sites) sites += s.epc != 0;
-        hs_log("unaligned: %u accesses done in software (%u since the last report), %d sites%s", (unsigned)total,
-               (unsigned)(total - s_last), sites, g_overflow ? ", more not tallied" : "");
-    }
+    hs_log("unaligned: %u accesses done in software (%u since the last report), %d sites%s", (unsigned)total,
+           (unsigned)(total - s_last), sites, g_overflow ? ", more not tallied" : "");
+    char line[200];
+    int at = snprintf(line, sizeof line, "unaligned: busiest");
+    for (int i = 0; i < 10 && top[i].n; i++) at += snprintf(line + at, sizeof line - at, " %08x:%u", (unsigned)top[i].epc, (unsigned)top[i].n);
+    hs_log("%s", line);
     s_last = total;
 }

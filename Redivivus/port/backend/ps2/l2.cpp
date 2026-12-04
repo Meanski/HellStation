@@ -30,6 +30,13 @@ uint32_t key_hash(const uint32_t key[8]) {
 bool ready() {
     if (g_state >= 0) return g_state == 1;
     g_state = 0;
+    // Off when the game data is on a USB stick: this ring takes all but 192 KiB of the
+    // IOP's free memory, and the USB drivers allocate as they go (a sprite decoded from
+    // the stick came back with a garbage size, 2026-12-04, under test).
+    if (!__builtin_strncmp(hs_data_dir(), "mass", 4)) {
+        hs_log("l2: off (game data on USB)");
+        return false;
+    }
     g_lock = hs_mutex_create();
     if (!hs_ps2_load_iop_module()) return false;
     for (int tries = 0; tries < 200; tries++) {

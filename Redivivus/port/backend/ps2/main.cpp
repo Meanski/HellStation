@@ -285,6 +285,7 @@ static void boot_trace(const char* fmt, ...) {
 }
 
 extern "C" bool hs_ps2_usb_mount(const char* dir);  // usb.cpp
+extern "C" void hs_ps2_usb_check(const char* dir);
 extern "C" int hs_keep_background_sprite_loads;
 extern "C" int hs_gs_renderer, hs_gs_menus;  // video.cpp
 int main(int argc, char** argv) {

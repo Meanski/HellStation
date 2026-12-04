@@ -93,6 +93,12 @@ set(HS_PORT_OVERRIDES
     # owner, with byte stores and an aligned struct (overrides/ini_config_aligned.cpp).
     "Game|_ZN4Game4Main22MISC_GetValueFromD2IniEP15D2IniConfigStrc"
     "Game|_ZN4Game4Main18PreInitApplicationEiPPc|_ZN4Game4MainL62CLIENT_CheckIfApplicationModeIsInCommandLineAndSetItToArgumentEPjPc=hs_Game_CLIENT_CheckAppMode"
+    # The COF packs copied to aligned records at load (overrides/cof_aligned.cpp).
+    "D2Client|-|_ZN8D2Client6Engine3GfxL25GFX_LoadAndHashCofArchiveEPcP14D2CofCacheStrc=hs_D2Client_GFX_LoadAndHashCofArchive,_ZL18gnCofCacheMemUsage=hs_D2Client_gnCofCacheMemUsage"
+    # The string tables' key lookup, without misaligned reads (overrides/strtable_lookup.cpp).
+    "D2Lang|-|_ZN6D2Lang8StrTable8strtableL24STRTABLE_FindStringByKeyEPPtPhS3_P24D2StringTableTblFileStrc=hs_D2Lang_STRTABLE_FindStringByKey"
+    # The sprite cache's DC6 frame finder, without its misaligned word read (overrides/dc6_frames.cpp).
+    "D2CMP|-|_ZN5D2CMP3SRC11SpriteCacheL26SPRITECACHE_FindFrameBlockEP13D2GfxDataStrcPhP20D2CelDecodeStateStrc=hs_D2CMP_SPRITECACHE_FindFrameBlock"
     # MPQ block decryption a word at a time at any address (overrides/storm_decrypt.cpp).
     "Storm|-|_ZN5Storm6Source5SFileL13SFILE_DecryptEjPjj=hs_Storm_SFILE_Decrypt,_ZL21g_pStormMpqCryptTable=hs_Storm_CryptTable"
     # Sector decompression from an aligned copy (overrides/storm_decompress.cpp).

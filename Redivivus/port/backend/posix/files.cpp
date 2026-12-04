@@ -40,6 +40,10 @@ int fail() { t_err = map_errno(errno); return -1; }
 // 8.3 name in upper case, with ISO9660's ";1". A path below cdrom0: is a file
 // name, maybe with separators in front; anything in a subdirectory isn't there.
 bool on_disc(const std::string& path) { return path.compare(0, 7, "cdrom0:") == 0; }
+// A USB stick (backend/ps2/usb.cpp): its read-only files go through the same windows, as
+// every read is a round trip to the IOP and the USB driver (2 FPS in town, reading the
+// game's sector-sized reads one by one).
+bool on_usb(const std::string& path) { return path.compare(0, 4, "mass") == 0; }
 std::string disc_name(const std::string& path) {
     std::string name = path.substr(7);
     while (!name.empty() && (name[0] == '/' || name[0] == '\\')) name.erase(0, 1);
@@ -297,13 +301,13 @@ int hs_file_open(const char* path, int access, int disposition) {
     if (fd < 0) return fail();
     struct stat st;
     if (!on_card(p) && !on_disc(p) && fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) { close(fd); t_err = HS_ERR_ACCESS; return -1; }
-    if (on_disc(p) && fd < 64) {  // read through the windows (above)
+    if ((on_disc(p) || (on_usb(p) && (flags & O_ACCMODE) == O_RDONLY)) && fd < 64) {  // read through the windows (above)
         DiscGuard g;
         off64_t end = lseek64(fd, 0, SEEK_END);
         lseek64(fd, 0, SEEK_SET);
         g_discFiles[fd] = {true, 0, end < 0 ? 0 : (int64_t)end, 0};
         uint32_t lsn = 0, size = 0;
-        if (hs_disc_cache_find && hs_disc_cache_find(p.c_str() + 7, &lsn, &size) && size == (uint32_t)g_discFiles[fd].size)
+        if (on_disc(p) && hs_disc_cache_find && hs_disc_cache_find(p.c_str() + 7, &lsn, &size) && size == (uint32_t)g_discFiles[fd].size)
             g_discFiles[fd].lsn = lsn;
         for (Window& w : g_windows)
             if (w.fd == fd) w.fd = -1;

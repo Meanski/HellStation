@@ -62,3 +62,52 @@ extern "C" bool hs_ps2_usb_mount(const char* dir) {
     hs_log("usb: no d2data.mpq in %s after 10 s", dir);
     return false;
 }
+
+// A check of the stick's reads against the same file over host: (a ps2link boot with
+// usb-data): random offsets, sizes and buffer alignments, the bytes compared. The first
+// game over USB decoded a sprite with a garbage size (876 MB asked), which the same
+// game over the network never did.
+#include <fcntl.h>
+#include <unistd.h>
+#include <cstdlib>
+extern "C" void hs_ps2_usb_check(const char* dir) {
+    char a[160], b[160];
+    snprintf(a, sizeof a, "%s/d2char.mpq", dir);
+    snprintf(b, sizeof b, "host:data/d2char.mpq");
+    int fa = open(a, O_RDONLY), fb = open(b, O_RDONLY);
+    if (fa < 0 || fb < 0) {
+        hs_log("usb check: can't open both (%d, %d)", fa, fb);
+        if (fa >= 0) close(fa);
+        if (fb >= 0) close(fb);
+        return;
+    }
+    off_t size = lseek(fa, 0, SEEK_END);
+    static uint8_t bufA[70000], bufB[70000];
+    uint32_t seed = 12345, bad = 0, bytes = 0;
+    uint32_t t0 = hs_ticks_ms();
+    for (int i = 0; i < 200; i++) {
+        seed = seed * 1103515245u + 12345u;
+        uint32_t n = 1 + (seed >> 8) % 65536;
+        seed = seed * 1103515245u + 12345u;
+        off_t at = (off_t)((seed >> 4) % (uint32_t)(size - n));
+        seed = seed * 1103515245u + 12345u;
+        uint32_t skew = (seed >> 16) % 64;
+        memset(bufA, 0xAA, sizeof bufA);
+        memset(bufB, 0x55, sizeof bufB);
+        lseek(fa, at, SEEK_SET);
+        lseek(fb, at, SEEK_SET);
+        int ra = read(fa, bufA + skew, n), rb = read(fb, bufB + skew, n);
+        bytes += n;
+        if (ra != rb || ra != (int)n || memcmp(bufA + skew, bufB + skew, n)) {
+            uint32_t first = 0;
+            while (first < n && bufA[skew + first] == bufB[skew + first]) first++;
+            if (++bad <= 8)
+                hs_log("usb check: read %d at %lld, %u bytes into +%u: got %d and %d, first difference at %u",
+                       i, (long long)at, (unsigned)n, (unsigned)skew, ra, rb, (unsigned)first);
+        }
+    }
+    close(fa);
+    close(fb);
+    hs_log("usb check: %u of 200 reads differ (%u KiB in %u ms, both ways)", (unsigned)bad, (unsigned)(bytes >> 10),
+           (unsigned)(hs_ticks_ms() - t0));
+}
