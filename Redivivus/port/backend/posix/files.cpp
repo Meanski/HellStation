@@ -74,7 +74,7 @@ int disc_stat(const std::string& path, int64_t* size) {
 // different archives at once, kept evicting each other's 4 x 32 KiB (160 KB/s, 49 s of
 // reads entering town on the console, 2026-12-04).
 struct Window;
-struct Pool { uint32_t size; int count; Window* windows; uint32_t hits, fills, fillMs; };
+struct Pool { uint32_t size; int count; Window* windows; uint32_t hits, fills, fillMs, seekMs; };
 struct DiscFile { bool on; int64_t pos, size; uint32_t lsn; Pool* pool; };  // lsn: served by the IOP's cache (0: windows here)
 // The PS2's IOP-side cache (backend/ps2/disc.cpp): 1 MB of the IOP's memory
 // instead of these windows, when it's there.
@@ -87,8 +87,8 @@ int64_t hs_disc_cache_read(uint32_t, int64_t, void*, uint32_t) { return -1; }
 #endif
 DiscFile g_discFiles[64];
 struct Window { int fd; int64_t block; uint32_t bytes; uint32_t used; uint8_t* data; };
-Window g_discWindows[4], g_usbWindows[8];
-Pool g_discPool = {32u << 10, 4, g_discWindows, 0, 0, 0}, g_usbPool = {64u << 10, 8, g_usbWindows, 0, 0, 0};
+Window g_discWindows[4], g_usbWindows[16];
+Pool g_discPool = {32u << 10, 4, g_discWindows, 0, 0, 0, 0}, g_usbPool = {16u << 10, 16, g_usbWindows, 0, 0, 0, 0};
 uint32_t g_windowClock;
 // Several threads read archives (the main thread, Storm's I/O thread), and a
 // read blocks in an IOP call, which lets the others run: one lock for all of it.
@@ -112,6 +112,7 @@ Window* window_for(Pool& pool, int fd, int64_t block) {
     lru->fd = -1;
     uint32_t t0 = hs_ticks_ms();
     if (lseek64(fd, (off64_t)(block * pool.size), SEEK_SET) < 0) return nullptr;
+    pool.seekMs += hs_ticks_ms() - t0;
     uint32_t got = 0;
     while (got < pool.size) {
         ssize_t r = read(fd, lru->data + got, pool.size - got);
@@ -136,11 +137,11 @@ void forget_windows(Pool* pool, int fd) {
 extern "C" void hs_file_windows_report(void) {
     for (Pool* p : {&g_discPool, &g_usbPool}) {
         if (!p->hits && !p->fills) continue;
-        hs_log("read windows (%s, %u x %u KiB): %u hits, %u fills taking %u ms (%u KiB/s)",
+        hs_log("read windows (%s, %u x %u KiB): %u hits, %u fills taking %u ms (%u of it seeking; %u KiB/s)",
                p == &g_discPool ? "disc" : "USB", (unsigned)p->count, (unsigned)(p->size >> 10), (unsigned)p->hits,
-               (unsigned)p->fills, (unsigned)p->fillMs,
+               (unsigned)p->fills, (unsigned)p->fillMs, (unsigned)p->seekMs,
                p->fillMs ? (unsigned)((uint64_t)p->fills * (p->size >> 10) * 1000 / p->fillMs) : 0u);
-        p->hits = p->fills = p->fillMs = 0;
+        p->hits = p->fills = p->fillMs = p->seekMs = 0;
     }
 }
 namespace {
