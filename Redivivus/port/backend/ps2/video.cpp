@@ -24,6 +24,7 @@
 #include <malloc.h>
 
 void hs_unaligned_report(void);  // unaligned.cpp
+extern "C" void hs_file_windows_report(void);
 extern "C" { int hs_gs_renderer; int hs_gs_menus; }  // set at boot (main.cpp: a file "gs-renderer" beside the ELF)
 
 namespace {
@@ -115,10 +116,12 @@ int hs_video_open(int width, int height, const char*) {
 void hs_video_set_title(const char*) {}
 
 extern "C" void hs_sound_loops_pump(void) __attribute__((weak));  // overrides/sound_stream_long.cpp
+extern "C" void hs_sprite_frame_boundary(void) __attribute__((weak));  // overrides/dcc_timing.cpp
 extern "C" void hs_dcc_totals(uint32_t* decodes, uint32_t* decodeUs, uint32_t* cacheUs) __attribute__((weak));  // overrides/dcc_timing.cpp
 extern "C" uint32_t hs_audio_main_append_us(void);  // audio.cpp
 void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, const uint32_t* palette) {
     if (hs_sound_loops_pump) hs_sound_loops_pump();
+    if (hs_sprite_frame_boundary) hs_sprite_frame_boundary();  // background sprite loads' decodes
     if (!g_gs || width != g_frameW || height != g_frameH) hs_video_open(width, height, nullptr);
     for (unsigned i = 0; i < 256; i++) g_palette[i] = palette[i];
     if (height > 512) hw_lend(false);  // a tall frame (a menu) needs its texture whole
@@ -210,6 +213,7 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
         hs_log("frame %u: avg %u.%u ms, worst gap %u ms, %u frames over 50 ms", (unsigned)g_frameNo,
                (unsigned)(avg10 / 10), (unsigned)(avg10 % 10), (unsigned)worst, (unsigned)slow);
         hs_unaligned_report();  // unaligned.cpp: accesses done in software, and new sites
+        hs_file_windows_report();  // posix/files.cpp: read windows' hits and fills
         hs_block_stats b;
         hs_block_stats_take(&b);
         hs_log("  main thread blocked in 250 frames: file reads %u ms (%u reads, %u KiB), waits for other threads %u ms (%u), sleeps %u ms (%u)",

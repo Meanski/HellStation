@@ -53,8 +53,21 @@ extern "C" void hs_storm_stream_pace(void) {
 // the I/O thread first.
 extern HANDLE hs_Storm_ioEvent __asm__("hs_Storm_ghAsyncIOEvent");  // SFile.cpp's static, globalized by rename
 
+// The drawing thread waiting without limit (for a sprite read, say) runs the decodes the
+// I/O thread has handed it meanwhile (overrides/dcc_timing.cpp): the I/O thread may be
+// waiting on exactly that.
+extern "C" void hs_sprite_decodes_run(void) __attribute__((weak));
+extern "C" volatile int hs_sprite_draw_thread __attribute__((weak));
 extern "C" DWORD WINAPI hs_orig_WaitForSingleObject(HANDLE h, DWORD timeout) {
     if (timeout == 0xfa && gnSSystemWaveBufferSize == 0x1000) timeout = 40;
     if (timeout == INFINITE && hs_Storm_ioEvent && h != hs_Storm_ioEvent) SetEvent(hs_Storm_ioEvent);
+    if (timeout == INFINITE && hs_sprite_decodes_run && &hs_sprite_draw_thread &&
+        (int)hs_thread_id() == hs_sprite_draw_thread) {
+        for (;;) {
+            DWORD r = WaitForSingleObject(h, 2);
+            if (r != WAIT_TIMEOUT) return r;
+            hs_sprite_decodes_run();
+        }
+    }
     return WaitForSingleObject(h, timeout);
 }

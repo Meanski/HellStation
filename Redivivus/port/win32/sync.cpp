@@ -245,6 +245,8 @@ void WINAPI DeleteCriticalSection(LPCRITICAL_SECTION cs) {
     cs->LockSemaphore = nullptr;
     cs->SpinCount = 0;
 }
+extern "C" void hs_sprite_decodes_run(void) __attribute__((weak));
+extern "C" volatile int hs_sprite_draw_thread __attribute__((weak));
 static hs_mutex* cs_mutex(LPCRITICAL_SECTION cs) {
     // A zero-filled section that was never initialised (static storage the
     // game initialises lazily, or not at all): give it a mutex on first use.
@@ -273,7 +275,18 @@ void WINAPI EnterCriticalSection(LPCRITICAL_SECTION cs) {
         cs->RecursionCount++;
         return;
     }
-    hs_mutex_lock(cs_mutex(cs));
+    // The drawing thread, blocked on a section the I/O thread holds, runs the sprite
+    // decodes the I/O thread may be waiting on (overrides/dcc_timing.cpp).
+    if (!hs_mutex_trylock(cs_mutex(cs))) {
+        if (hs_sprite_decodes_run && &hs_sprite_draw_thread && (int)hs_thread_id() == hs_sprite_draw_thread) {
+            while (!hs_mutex_trylock(cs_mutex(cs))) {
+                hs_sprite_decodes_run();
+                hs_sleep_ms(1);
+            }
+        } else {
+            hs_mutex_lock(cs_mutex(cs));
+        }
+    }
     cs->OwningThread = (HANDLE)(uintptr_t)GetCurrentThreadId();
     cs->RecursionCount++;
 }

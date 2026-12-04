@@ -152,6 +152,80 @@ uint64_t g_l2HitTicks, g_l2HitBytes, g_l2StoreTicks;
 extern "C" { extern volatile int hs_sprite_main_thread, hs_sprite_main_depth; }  // sprite_frame_check.cpp
 // For comparing: a file named sprite-async beside the ELF (host: boots) leaves them in the background.
 extern "C" { int hs_keep_background_sprite_loads; }
+
+// Background sprite loads with their decode on the drawing thread. The game asks for a
+// sprite's frames in the background (SpriteCache.cpp:0x3da): Storm's I/O thread reads
+// them and calls SPRITECACHE_DecodeFrameByIndex, whose last step evicts sprites with no
+// lock while the drawing thread may be inside the cache (PORTING_LOG, 2026-12-02). Doing
+// the whole load on the asking thread fixed that, and on a real PS2 made every sprite
+// read block a frame: USB or the network answer in ~10 ms a read, a DVD slower, and town
+// stuttered whenever the player moved (2026-12-04). Here the read stays in the
+// background; the I/O thread hands the decode to the drawing thread and waits, and the
+// drawing thread runs it between frames (hs_video_present) or whenever it waits itself
+// (hs_sprite_decodes_run from the wait and critical-section paths), where its own
+// same-thread loads decode too. The request completes after the decode, as before, so
+// the game sees nothing different. A file sprite-sync beside the ELF goes back to
+// loading on the asking thread.
+extern "C" { int hs_sync_sprite_loads; volatile int hs_sprite_draw_thread = -1; }
+namespace {
+struct DecodeJob {
+    uint32_t* buf;
+    size_t size;
+    void* request;
+    volatile uint32_t result;
+    volatile int done;
+};
+DecodeJob* volatile g_jobs[32];
+hs_mutex* g_jobLock;
+unsigned g_jobsRun, g_jobsDirect;
+}  // namespace
+extern "C" __attribute__((__stdcall__)) uint32_t hs_decode_via_draw_thread(uint32_t* buf, size_t size, void* request) {
+    int self = (int)hs_thread_id();
+    if (hs_sprite_draw_thread < 0 || self == hs_sprite_draw_thread || !g_jobLock) {
+        g_jobsDirect++;
+        return hs_SPRITECACHE_DecodeFrameByIndex(buf, size, request);
+    }
+    DecodeJob job = {buf, size, request, 0, 0};
+    for (;;) {  // a free slot (32 at once is far beyond what a frame asks)
+        hs_mutex_lock(g_jobLock);
+        int slot = -1;
+        for (int i = 0; i < 32 && slot < 0; i++)
+            if (!g_jobs[i]) slot = i;
+        if (slot >= 0) g_jobs[slot] = &job;
+        hs_mutex_unlock(g_jobLock);
+        if (slot >= 0) break;
+        hs_sleep_ms(1);
+    }
+    while (!job.done) hs_sleep_ms(1);
+    return job.result;
+}
+// On the drawing thread: run the decodes the I/O thread handed over. Anywhere else: nothing.
+extern "C" void hs_sprite_decodes_run(void) {
+    if (!g_jobLock || (int)hs_thread_id() != hs_sprite_draw_thread) return;
+    for (int i = 0; i < 32; i++) {
+        DecodeJob* job = g_jobs[i];
+        if (!job) continue;
+        job->result = hs_SPRITECACHE_DecodeFrameByIndex(job->buf, job->size, job->request);
+        hs_mutex_lock(g_jobLock);
+        g_jobs[i] = nullptr;
+        hs_mutex_unlock(g_jobLock);
+        job->done = 1;
+        g_jobsRun++;
+    }
+}
+// From hs_video_present: this is the drawing thread; and the frame's queued decodes.
+extern "C" void hs_sprite_frame_boundary(void) {
+    if (hs_sprite_draw_thread < 0) {
+        g_jobLock = hs_mutex_create();
+        hs_sprite_draw_thread = (int)hs_thread_id();
+        hs_log("sprite loads: read in the background, decoded on the drawing thread (thread %d)%s", hs_sprite_draw_thread,
+               hs_sync_sprite_loads ? "; off: sprite-sync" : "");
+    }
+    hs_sprite_decodes_run();
+    static unsigned s_frames;
+    if (++s_frames % 1000 == 0 && (g_jobsRun || g_jobsDirect))
+        hs_log("sprite loads: %u decodes handed to the drawing thread, %u run where they finished", g_jobsRun, g_jobsDirect);
+}
 // The cache entry a decode is filling (pDecodeState->pCacheEntry, at +0x94), while the
 // decode's output is being allocated: sprites may be evicted to make room for it, and
 // this one has to be left alone (d2cmp.cpp, hs_sprite_make_room).
@@ -360,6 +434,13 @@ HS_CODEC_CC D2AsyncData_Line0x128* STRUCT_AllocAsyncData_Line0x128(D2PoolManager
     // of a cache call of its own: counted on the PS2, 3 of 45 such decodes in one town
     // load (PORTING_LOG, 2026-12-01). The game's own same-thread path is the one its
     // other sprite loads already take (SpriteCache.cpp:0x369).
+    if (bAsync && pfn == (void*)&hs_SPRITECACHE_DecodeFrameByIndex && !hs_keep_background_sprite_loads &&
+        !hs_sync_sprite_loads) {
+        // Fog copies the request (the caller's local) before the read starts.
+        void* via = (void*)&hs_decode_via_draw_thread;
+        memcpy(pCallback, &via, sizeof via);
+        pfn = via;
+    }
     if (bAsync && pfn == (void*)&hs_SPRITECACHE_DecodeFrameByIndex && !hs_keep_background_sprite_loads) {
         static unsigned s_count;
         if (!(s_count & s_count++)) hs_log("sprite cache: %u background sprite loads run on the asking thread instead", s_count);

@@ -69,9 +69,13 @@ int disc_stat(const std::string& path, int64_t* size) {
 // through four 32 KiB windows, least recently used out: in the same load that
 // would have been 3,200 reads. Positions are kept here, so a seek costs nothing
 // until data is needed.
-constexpr uint32_t kWindow = 32u << 10;
-constexpr int kWindows = 4;
-struct DiscFile { bool on; int64_t pos, size; uint32_t lsn; };  // lsn: served by the IOP's cache (0: windows here)
+// A USB stick has its own windows, more and bigger: the PS2's USB answers a read in
+// about 10 ms whatever its size, and the music stream and the sprite loads, reading
+// different archives at once, kept evicting each other's 4 x 32 KiB (160 KB/s, 49 s of
+// reads entering town on the console, 2026-12-04).
+struct Window;
+struct Pool { uint32_t size; int count; Window* windows; uint32_t hits, fills, fillMs; };
+struct DiscFile { bool on; int64_t pos, size; uint32_t lsn; Pool* pool; };  // lsn: served by the IOP's cache (0: windows here)
 // The PS2's IOP-side cache (backend/ps2/disc.cpp): 1 MB of the IOP's memory
 // instead of these windows, when it's there.
 #if defined(_EE)
@@ -83,7 +87,8 @@ int64_t hs_disc_cache_read(uint32_t, int64_t, void*, uint32_t) { return -1; }
 #endif
 DiscFile g_discFiles[64];
 struct Window { int fd; int64_t block; uint32_t bytes; uint32_t used; uint8_t* data; };
-Window g_windows[kWindows];
+Window g_discWindows[4], g_usbWindows[8];
+Pool g_discPool = {32u << 10, 4, g_discWindows, 0, 0, 0}, g_usbPool = {64u << 10, 8, g_usbWindows, 0, 0, 0};
 uint32_t g_windowClock;
 // Several threads read archives (the main thread, Storm's I/O thread), and a
 // read blocks in an IOP call, which lets the others run: one lock for all of it.
@@ -96,27 +101,49 @@ struct DiscGuard {
     ~DiscGuard() { hs_mutex_unlock(disc_lock()); }
 };
 DiscFile* disc_file(int fd) { return fd >= 0 && fd < 64 && g_discFiles[fd].on ? &g_discFiles[fd] : nullptr; }
-Window* window_for(int fd, int64_t block) {
-    Window* lru = &g_windows[0];
-    for (Window& w : g_windows) {
-        if (w.data && w.fd == fd && w.block == block) { w.used = ++g_windowClock; return &w; }
+Window* window_for(Pool& pool, int fd, int64_t block) {
+    Window* lru = &pool.windows[0];
+    for (int i = 0; i < pool.count; i++) {
+        Window& w = pool.windows[i];
+        if (w.data && w.fd == fd && w.block == block) { w.used = ++g_windowClock; pool.hits++; return &w; }
         if (!w.data || w.used < lru->used) lru = &w;
     }
-    if (!lru->data && !(lru->data = (uint8_t*)malloc(kWindow))) return nullptr;
+    if (!lru->data && !(lru->data = (uint8_t*)malloc(pool.size))) return nullptr;
     lru->fd = -1;
-    if (lseek64(fd, (off64_t)(block * kWindow), SEEK_SET) < 0) return nullptr;
+    uint32_t t0 = hs_ticks_ms();
+    if (lseek64(fd, (off64_t)(block * pool.size), SEEK_SET) < 0) return nullptr;
     uint32_t got = 0;
-    while (got < kWindow) {
-        ssize_t r = read(fd, lru->data + got, kWindow - got);
+    while (got < pool.size) {
+        ssize_t r = read(fd, lru->data + got, pool.size - got);
         if (r <= 0) break;
         got += (uint32_t)r;
     }
+    pool.fills++;
+    pool.fillMs += hs_ticks_ms() - t0;
     lru->fd = fd;
     lru->block = block;
     lru->bytes = got;
     lru->used = ++g_windowClock;
     return lru;
 }
+void forget_windows(Pool* pool, int fd) {
+    if (!pool) return;
+    for (int i = 0; i < pool->count; i++)
+        if (pool->windows[i].fd == fd) pool->windows[i].fd = -1;
+}
+}  // namespace
+// From the frame log: the read windows' hits and fills since the last call.
+extern "C" void hs_file_windows_report(void) {
+    for (Pool* p : {&g_discPool, &g_usbPool}) {
+        if (!p->hits && !p->fills) continue;
+        hs_log("read windows (%s, %u x %u KiB): %u hits, %u fills taking %u ms (%u KiB/s)",
+               p == &g_discPool ? "disc" : "USB", (unsigned)p->count, (unsigned)(p->size >> 10), (unsigned)p->hits,
+               (unsigned)p->fills, (unsigned)p->fillMs,
+               p->fillMs ? (unsigned)((uint64_t)p->fills * (p->size >> 10) * 1000 / p->fillMs) : 0u);
+        p->hits = p->fills = p->fillMs = 0;
+    }
+}
+namespace {
 int64_t disc_read(DiscFile& f, int fd, void* buf, uint32_t n) {
     if (f.lsn) {
         int64_t want = f.size - f.pos < (int64_t)n ? f.size - f.pos : (int64_t)n;
@@ -127,9 +154,9 @@ int64_t disc_read(DiscFile& f, int fd, void* buf, uint32_t n) {
     }
     uint32_t done = 0;
     while (done < n && f.pos < f.size) {
-        Window* w = window_for(fd, f.pos / kWindow);
+        Window* w = window_for(*f.pool, fd, f.pos / f.pool->size);
         if (!w) return done ? (int64_t)done : -1;
-        uint32_t off = (uint32_t)(f.pos % kWindow);
+        uint32_t off = (uint32_t)(f.pos % f.pool->size);
         if (off >= w->bytes) break;
         uint32_t take = w->bytes - off;
         if (take > n - done) take = n - done;
@@ -305,12 +332,11 @@ int hs_file_open(const char* path, int access, int disposition) {
         DiscGuard g;
         off64_t end = lseek64(fd, 0, SEEK_END);
         lseek64(fd, 0, SEEK_SET);
-        g_discFiles[fd] = {true, 0, end < 0 ? 0 : (int64_t)end, 0};
+        g_discFiles[fd] = {true, 0, end < 0 ? 0 : (int64_t)end, 0, on_disc(p) ? &g_discPool : &g_usbPool};
         uint32_t lsn = 0, size = 0;
         if (on_disc(p) && hs_disc_cache_find && hs_disc_cache_find(p.c_str() + 7, &lsn, &size) && size == (uint32_t)g_discFiles[fd].size)
             g_discFiles[fd].lsn = lsn;
-        for (Window& w : g_windows)
-            if (w.fd == fd) w.fd = -1;
+        forget_windows(g_discFiles[fd].pool, fd);
     }
     t_err = 0;
     return fd;
@@ -320,8 +346,7 @@ int hs_file_close(int fd) {
     if (DiscFile* f = disc_file(fd)) {
         DiscGuard g;
         f->on = false;
-        for (Window& w : g_windows)
-            if (w.fd == fd) w.fd = -1;
+        forget_windows(f->pool, fd);
     }
     return close(fd) == 0 ? 0 : fail();
 }
