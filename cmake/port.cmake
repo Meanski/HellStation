@@ -87,6 +87,18 @@ set(HS_PORT_OVERRIDES
     "D2Client|-|_ZL24gnSoundBufferBytesLoaded=hs_D2Client_gnSoundBufferBytesLoaded"
     # The players' sprite-preload status table, marked loaded (overrides/sprite_precache_off.cpp).
     "D2Client|-|_ZL23gaSpriteLoadStatusTable=hs_D2Client_gaSpriteLoadStatusTable"
+    # Storm's string copy and append, byte by byte: the originals load and store words
+    # through unaligned pointers, an address error on a real EE (overrides/storm_strings.cpp).
+    # The start-up settings struct is pack(1) with words at odd offsets: its reader and
+    # owner, with byte stores and an aligned struct (overrides/ini_config_aligned.cpp).
+    "Game|_ZN4Game4Main22MISC_GetValueFromD2IniEP15D2IniConfigStrc"
+    "Game|_ZN4Game4Main18PreInitApplicationEiPPc|_ZN4Game4MainL62CLIENT_CheckIfApplicationModeIsInCommandLineAndSetItToArgumentEPjPc=hs_Game_CLIENT_CheckAppMode"
+    # MPQ block decryption a word at a time at any address (overrides/storm_decrypt.cpp).
+    "Storm|-|_ZN5Storm6Source5SFileL13SFILE_DecryptEjPjj=hs_Storm_SFILE_Decrypt,_ZL21g_pStormMpqCryptTable=hs_Storm_CryptTable"
+    # Sector decompression from an aligned copy (overrides/storm_decompress.cpp).
+    "Storm|_ZN5Storm6Source5SComp15SCompDecompressEPjS2_S2_jj"
+    "Storm|_ZN5Storm6Source4SSTR8SStrCopyEPcS2_i"
+    "Storm|_ZN5Storm6Source4SSTR8SStrPackEPcS2_j"
     "Storm|-|_ZN5Storm6Source4SMemL29SMemCalculateAllocationLayoutEjPiS2_S2_S2_=hs_Storm_SMemCalculateAllocationLayout,_ZL11DebugMemory=hs_Storm_DebugMemory,_ZL13ProtectMemory=hs_Storm_ProtectMemory"
     "D2CMP|_ZN5D2CMP3SRC8LRUCache15LRUCACHE_UnlinkEP18D2LRUCacheNodeStrcP14D2LRUCacheStrc|_ZN5D2CMP3SRC8LRUCacheL18LRUCACHE_PopOldestEP14D2LRUCacheStrc=hs_D2CMP_LRUCACHE_PopOldest"
     "Storm|-|_ZN5Storm6Source5SFileL21SFILE_SearchHashTableEP13D2ArchiveStrcscPc=hs_Storm_SFILE_SearchHashTable,_ZN5Storm6Source5SFileL10SFILE_HashEiPc=hs_Storm_SFILE_Hash"

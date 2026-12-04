@@ -48,9 +48,10 @@ rm -f "$RUN/log-to-card"
 "$ROOT/tools/port/ps2.sh" mips64r5900el-ps2-elf-strip -o "$BUILD/run/d2.elf" "$BUILD/d2.elf"
 
 cd "$RUN"
-# A game still running from a previous boot holds the console: back to ps2link first.
-ps2client -h "$IP" -t 5 reset >/dev/null 2>&1 || true
-sleep 3
+# ps2link must be up and answering (a reset sent here, to stop a game still
+# running, left a freshly started ps2link not answering on the first console run:
+# it takes longer than a few seconds to come back). Restart it by hand if not.
+ps2client -h "$IP" -t 20 ping || { echo "ps2link at $IP isn't answering: start it again on the console" >&2; exit 1; }
 echo "booting $BUILD on $IP for ${SECS}s; log: $RUN/hs.log"
 ps2client -h "$IP" -t 120 execee host:d2.elf > "$RUN/ps2client.log" 2>&1 &
 CLIENT=$!

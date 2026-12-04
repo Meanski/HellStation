@@ -33,6 +33,8 @@
 #include <unistd.h>
 
 extern "C" char _ftext[], _etext[];
+bool hs_unaligned_fix(EE_RegFrame* f);  // unaligned.cpp
+void hs_unaligned_report(void);
 
 namespace {
 EE_RegFrame g_regs;
@@ -92,6 +94,7 @@ void stack_frames(uint32_t sp, uint32_t skip) {
            r.s1[0], r.s2[0], r.s3[0], r.s4[0], r.s5[0], r.s6[0], r.s7[0], r.fp[0], r.gp[0]);
     // Frames for symbolize.sh: where it stopped, its caller, then every word
     // on the stack that is a return address (some will be stale).
+    hs_unaligned_report();
     hs_log("HellStation backtrace (%s)", cause_name(code));
     hs_log("HS-FRAME %08x", r.epc);
     if (in_text(r.ra[0])) hs_log("HS-FRAME %08x", r.ra[0] - 8);
@@ -100,6 +103,9 @@ void stack_frames(uint32_t sp, uint32_t skip) {
 }
 
 int on_exception(EE_RegFrame* f) {
+    // A misaligned load or store: done in software, and the thread goes on (unaligned.cpp).
+    unsigned code = (f->cause >> 2) & 31;
+    if ((code == 4 || code == 5) && !g_crashed && hs_unaligned_fix(f)) return 0;
     if (g_crashed) {
         // A fault while reporting one: stop where we are.
         g_crashed = 2;

@@ -23,6 +23,7 @@
 #include <gsKit.h>
 #include <malloc.h>
 
+void hs_unaligned_report(void);  // unaligned.cpp
 extern "C" { int hs_gs_renderer; int hs_gs_menus; }  // set at boot (main.cpp: a file "gs-renderer" beside the ELF)
 
 namespace {
@@ -208,6 +209,7 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
         uint32_t avg10 = windowStart ? (now - windowStart) * 10 / 250 : 0;  // tenths of a ms
         hs_log("frame %u: avg %u.%u ms, worst gap %u ms, %u frames over 50 ms", (unsigned)g_frameNo,
                (unsigned)(avg10 / 10), (unsigned)(avg10 % 10), (unsigned)worst, (unsigned)slow);
+        hs_unaligned_report();  // unaligned.cpp: accesses done in software, and new sites
         hs_block_stats b;
         hs_block_stats_take(&b);
         hs_log("  main thread blocked in 250 frames: file reads %u ms (%u reads, %u KiB), waits for other threads %u ms (%u), sleeps %u ms (%u)",

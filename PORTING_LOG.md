@@ -2878,3 +2878,41 @@ hireling" popup opened the mercenary's inventory in every game; it is marked sho
   it. The port's registry lives only for a session, so the panel opened (and its 137 KiB
   of art loaded) in every game with a mercenary. It is seeded as 1
   (`win32/system.cpp`). Checked: no mercenary panel on entry.
+
+## 2026-12-04 (evening): first boots on a real PS2 (SCPH-70002)
+
+In short: the game boots on the console over ps2link, runs its menus at 40 ms a frame with
+the title music on the SPU2, after six fixes for misaligned accesses that PCSX2 performs
+quietly; the rest are done in software by the exception handler (about 280 a frame in
+the menus, 30 sites), and logged by address for proper fixes.
+
+- **How it got on**: the owner's work Mac can't write USB sticks (device control), and an
+  OPL boot of the disc image showed a white screen and never reached the memory card.
+  ps2link went onto the card over uLaunchELF's FTP server (PS2Net, `curl -T`), and
+  `ps2client execee host:d2.elf` boots it with `host:` served from the Mac. The current
+  ps2client (ps2dev master, with the #36 health check) gets no answer from the 2024
+  ps2link release, so the run used a build of ps2client from before its ping
+  (f716ada); `run-ps2link.sh` now checks ps2link answers instead of resetting it first
+  (a reset left a fresh ps2link not answering), and a crash needs ps2link restarted by
+  hand on the console.
+- **Hardware answers to hardware.md's list**: `CPU check: ... (spec behaviour)` (the LWR
+  fix-up is a no-op on silicon), memcpy/memset checks pass, `FILEIO check: patch
+  applied, delete ok`, the SPU2 self-check reads back (`audio check: read back ok`).
+- **Faults, in boot order** (each an address error PCSX2 never raised):
+  1. `SStrPack` (Storm's bounded strcat, word stores at any address), building Fog's
+     log path: replaced with byte-wise `SStrCopy`/`SStrPack` (`overrides/storm_strings.cpp`).
+  2. `MISC_GetValueFromD2Ini`: `*(UINT*)` into the pack(1) `D2IniConfigStrc` at odd
+     offsets; replaced, and `PreInitApplication` keeps the struct 8-aligned
+     (`overrides/ini_config_aligned.cpp`). Still open there: the command line's numeric
+     options (`-seed`) store the same way.
+  3. `SFILE_Decrypt` (static) on sectors at odd offsets: its first instruction jumps to a
+     memcpy-based copy (`overrides/storm_decrypt.cpp`, as storm_align.cpp does).
+  4. `SCompDecompress`: the method byte read through a `uint32_t*`; the codecs now run
+     from an aligned copy into aligned buffers (`overrides/storm_decompress.cpp`).
+  5. `CELCMP_FixupPointersAndPrepare`: DC6 frames start wherever the last one ended.
+  6. ...and the generated code has 38 word-at-a-time copies of the same kind in 29 files.
+  So misaligned loads and stores are now done in software from the address-error
+  exception (`backend/ps2/unaligned.cpp`, called first by crash.cpp's handler), as Linux
+  does for MIPS: lh/lhu/lw/lwu/ld, sh/sw/sd, lwc1/swc1, in a branch delay slot too. The
+  frame log names each new site and the count (`unaligned:` lines): 30 sites by the
+  character screens, 280 accesses a frame in the menus; the hot ones get proper fixes.
