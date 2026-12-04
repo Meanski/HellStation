@@ -298,6 +298,14 @@ function(hs_port_link target)
                     "${HS_IRX_DIR}/irx_imports.h" "${HS_IRX_DIR}/Makefile"
             COMMENT "IOP module: hsaudio.irx" VERBATIM)
         target_sources(hs_backend PRIVATE "${CMAKE_BINARY_DIR}/hsaudio_irx.c")
+        # Game data on a USB stick (backend/ps2/usb.cpp): ps2sdk's own drivers, embedded.
+        foreach(irx iomanX usbd bdm bdmfs_fatfs usbmass_bd)
+            add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/hs_${irx}_irx.c"
+                COMMAND bin2c "$ENV{PS2SDK}/iop/irx/${irx}.irx" "${CMAKE_BINARY_DIR}/hs_${irx}_irx.c" hs_${irx}_irx
+                DEPENDS "$ENV{PS2SDK}/iop/irx/${irx}.irx"
+                COMMENT "IOP module: ${irx}.irx (ps2sdk)" VERBATIM)
+            target_sources(hs_backend PRIVATE "${CMAKE_BINARY_DIR}/hs_${irx}_irx.c")
+        endforeach()
         option(HS_PS2_EXTENDED_RAM "PS2 bring-up: let the heap use PCSX2's 128 MB Extended RAM (off: stop at a retail 32 MB)" OFF)
         if(HS_PS2_EXTENDED_RAM)
             target_compile_definitions(hs_backend PRIVATE HS_PS2_EXTENDED_RAM)

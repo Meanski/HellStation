@@ -204,8 +204,10 @@ void hs_fatal(const char* fmt, ...) {
 // hs_backtrace is in crash.cpp.
 
 bool g_fromDisc;  // set by main() from where the ELF was loaded
-const char* hs_data_dir(void) { return g_fromDisc ? "cdrom0:" : "host:data"; }
-const char* hs_default_root_dir(void) { return g_fromDisc ? "mc0:/HELLSTAT" : "host:hsroot"; }
+bool g_fromUsb;   // started from a USB stick (uLaunchELF): data beside the ELF, saves on the card
+char g_usbDir[160];  // the data folder on the stick, when the data is there
+const char* hs_data_dir(void) { return g_usbDir[0] ? g_usbDir : g_fromDisc ? "cdrom0:" : "host:data"; }
+const char* hs_default_root_dir(void) { return g_fromDisc || g_fromUsb ? "mc0:/HELLSTAT" : "host:hsroot"; }
 
 }  // extern "C"
 
@@ -282,6 +284,7 @@ static void boot_trace(const char* fmt, ...) {
     scr_printf("%s\n", buf);
 }
 
+extern "C" bool hs_ps2_usb_mount(const char* dir);  // usb.cpp
 extern "C" int hs_keep_background_sprite_loads;
 extern "C" int hs_gs_renderer, hs_gs_menus;  // video.cpp
 int main(int argc, char** argv) {
@@ -294,9 +297,17 @@ int main(int argc, char** argv) {
     boot_trace("patching the file module");
     s_fileioPatch = sbv_patch_fileio();
     boot_trace("  done (%d)", s_fileioPatch);
-    // Booted from a disc, argv[0] is cdrom0:\HS.ELF;1 (SYSTEM.CNF's BOOT2).
+    // Booted from a disc, argv[0] is cdrom0:\HS.ELF;1 (SYSTEM.CNF's BOOT2); from a USB
+    // stick by uLaunchELF, mass:/FOLDER/d2.elf (or mass0:), and the data sits beside it.
     g_fromDisc = argc > 0 && argv[0] && !__builtin_strncmp(argv[0], "cdrom0:", 7);
-    if (g_fromDisc) {
+    g_fromUsb = argc > 0 && argv[0] && !__builtin_strncmp(argv[0], "mass", 4);
+    if (g_fromUsb) {
+        snprintf(g_usbDir, sizeof g_usbDir, "%s", argv[0]);
+        // The folder: mass:/HELLSTATION/d2.elf -> mass:/HELLSTATION, mass:/d2.elf -> mass:
+        if (char* slash = strrchr(g_usbDir, '/')) *slash = 0;
+        else if (char* colon = strchr(g_usbDir, ':')) colon[1] = 0;
+    }
+    if (g_fromDisc || g_fromUsb) {
         SifInitRpc(0);
         boot_trace("loading SIO2MAN");
         int sio = hs_ps2_load_sio2man();
@@ -309,15 +320,31 @@ int main(int argc, char** argv) {
         prepare_memory_card();
     }
     boot_trace("opening the log");
-    start_log(g_fromDisc);
+    start_log(g_fromDisc || g_fromUsb);
     boot_trace("  done");
+    if (!g_fromDisc && !g_fromUsb) {
+        // A host boot reading its game data from a USB stick, to test that path with the
+        // log over the network: a file usb-data beside the ELF names the folder.
+        int fd = open("host:usb-data", O_RDONLY);
+        if (fd >= 0) {
+            int n = read(fd, g_usbDir, sizeof g_usbDir - 1);
+            close(fd);
+            g_usbDir[n > 0 ? n : 0] = 0;
+            for (char* c = g_usbDir; *c; c++) if (*c == '\n' || *c == '\r') *c = 0;
+        }
+    }
+    if (g_usbDir[0]) {
+        boot_trace("starting USB: %s", g_usbDir);
+        bool ok = hs_ps2_usb_mount(g_usbDir);
+        boot_trace("  %s", ok ? "ready" : "no d2data.mpq there");
+    }
     hs_crash_install();
     hs_install_terminate_handler();
     hs_lwlr_probe();
     hs_memcpy_selftest();
     hs_log("HellStation (ps2) starting, data dir: %s", hs_data_dir());
     boot_trace("data from %s; looking for d2data.mpq", hs_data_dir());
-    if (g_fromDisc) hs_log("FILEIO check: patch %s", s_fileioPatch == 0 ? "applied" : "FAILED");
+    if (g_fromDisc || g_fromUsb) hs_log("FILEIO check: patch %s", s_fileioPatch == 0 ? "applied" : "FAILED");
     else check_delete();
     {
         // No data, no game: say so on the screen (the ELF started from a USB stick or a
@@ -328,8 +355,9 @@ int main(int argc, char** argv) {
         int64_t size = 0;
         if (hs_file_stat(mpq, nullptr, &size, nullptr) != 0) {
             hs_log("no game data: %s not found", mpq);
-            hs_crash_halt(g_fromDisc ? "no d2data.mpq on the disc: rebuild it with make-iso.py"
-                                     : "no d2data.mpq at host:data: boot by ps2link or disc image");
+            hs_crash_halt(g_usbDir[0] ? "no d2data.mpq beside the ELF on the USB stick: copy the game's .mpq files there"
+                          : g_fromDisc ? "no d2data.mpq on the disc: rebuild it with make-iso.py"
+                                       : "no d2data.mpq at host:data: boot by ps2link or disc image");
         }
     }
     {
