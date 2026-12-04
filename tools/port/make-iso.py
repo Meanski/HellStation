@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Build a bootable PS2 disc image: the ELF, a SYSTEM.CNF, and the user's own game data.
 
-  tools/port/make-iso.py <d2.elf> <data dir> <out.iso> [--no-video]
+  tools/port/make-iso.py <d2.elf> <data dir> <out.iso> [--no-video] [--boot NAME]
 
 A plain ISO9660 (level 1) image with every file in the root directory, under its 8.3 name in
 upper case with the ";1" version the PS2's CD driver expects. SYSTEM.CNF boots cdrom0:\\HS.ELF;1.
 The data dir is the user's own Diablo II folder ($D2DATA): the image is built locally and never
 committed. --no-video leaves out the classic cinematics (d2video.mpq, 441 MB), which the port
 can't play; the expansion's (d2xvideo.mpq) stays, because the game won't start without it.
+--boot NAME names the ELF on the disc (default HS.ELF), e.g. a game-ID style HSTN_000.01 for a
+loader that reads its ID from SYSTEM.CNF (Open PS2 Loader).
 """
 import os, shutil, struct, sys, time
 
@@ -36,15 +38,19 @@ def text(s, n): return s.encode('ascii').ljust(n, b' ')[:n]
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    argv = sys.argv[1:]
+    boot = b'HS.ELF'
+    if '--boot' in argv:
+        i = argv.index('--boot'); boot = argv[i + 1].upper().encode('ascii'); del argv[i:i + 2]
+    args = [a for a in argv if not a.startswith('--')]
     if len(args) != 3:
         sys.exit(__doc__)
     elf, data, out = args
     skip_video = '--no-video' in sys.argv
     files = []  # (iso name, source path or bytes)
-    cnf = b'BOOT2 = cdrom0:\\HS.ELF;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
+    cnf = b'BOOT2 = cdrom0:\\' + boot + b';1\r\nVER = 1.00\r\nVMODE = NTSC\r\n'
     files.append((b'SYSTEM.CNF;1', cnf))
-    files.append((b'HS.ELF;1', elf))
+    files.append((boot + b';1', elf))
     for f in sorted(os.listdir(data)):
         if not f.lower().endswith('.mpq'):
             continue
@@ -82,7 +88,7 @@ def main():
     # directory lists entries by name, where they sit is free), then the archives.
     lba = root_lba + root_sectors
     placed = []
-    boot_first = sorted(files, key=lambda f: (not f[0].startswith((b'SYSTEM.CNF', b'HS.ELF')), f[0]))
+    boot_first = sorted(files, key=lambda f: (not f[0].startswith((b'SYSTEM.CNF', boot)), f[0]))
     for name, src in boot_first:
         n = size_of(src)
         placed.append((name, src, lba, n))
