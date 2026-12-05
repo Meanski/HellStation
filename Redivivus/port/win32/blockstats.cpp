@@ -66,3 +66,33 @@ void hs_block_sites_report(void) {
     }
     for (WaitSite& w : g_sites) w = WaitSite();
 }
+
+// The main thread held up where the counters above don't look: a contended lock, a
+// critical section another thread holds, a call to the IOP. By call site, with the
+// frame report; the total goes in the report of long frames.
+namespace {
+struct HeldSite { uint32_t ra, us, n, kind; };
+HeldSite g_held[64];
+uint32_t g_heldUs;
+}  // namespace
+void hs_block_note_held(void* ra, uint32_t us, int kind) {
+    if (!g_mainTid || GetCurrentThreadId() != g_mainTid) return;
+    g_heldUs += us;
+    uint32_t a = (uint32_t)(uintptr_t)ra;
+    for (HeldSite& w : g_held)
+        if (w.ra == a || !w.n) { w.ra = a; w.us += us; w.n++; w.kind = (uint32_t)kind; return; }
+}
+uint32_t hs_block_held_us(void) { return g_heldUs; }
+void hs_block_held_report(void) {
+    static const char* const kKind[] = {"a lock", "a critical section", "an IOP call"};
+    for (int k = 0; k < 8; k++) {
+        int best = -1;
+        for (int i = 0; i < 64; i++)
+            if (g_held[i].n && (best < 0 || g_held[i].us > g_held[best].us)) best = i;
+        if (best < 0 || g_held[best].us < 1000) break;
+        hs_log("  main thread held at %s from %08x: %u ms (%u)", kKind[g_held[best].kind % 3], (unsigned)g_held[best].ra,
+               (unsigned)(g_held[best].us / 1000), (unsigned)g_held[best].n);
+        g_held[best].us = 0;
+    }
+    for (HeldSite& w : g_held) w = HeldSite();
+}

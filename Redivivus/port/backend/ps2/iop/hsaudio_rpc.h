@@ -5,6 +5,7 @@
 #define HSA_HEADER 64                       // command words; data starts here (64-byte aligned for DMA)
 #define HSA_RPC_BUFFER (HSA_HEADER + 16 * 1024)  // per call: up to 16 KiB of ADPCM
 
+#define HSA_FILL_ONE_SHOT 0xFFFFFFFFu  // HSA_FILL's a[1]: no ring; each op's last block ends its voice (flag 1)
 enum {
     HSA_INIT = 1,
     HSA_WRITE = 2,
@@ -12,6 +13,7 @@ enum {
     HSA_KEY = 4,
     HSA_STATUS = 5,
     HSA_READ = 6,
+    HSA_FILL = 7,  // a[0] ops (at most 3), a[1] the ring's blocks, then (from, to, bytes, first block) each: SPU2 to SPU2, or silence when from is 0; a[14] silent bytes to follow each copy in the same write (0: none)
 };
 
 // The disc read cache (disc.c): its own server, so a read waiting on the drive

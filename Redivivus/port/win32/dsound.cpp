@@ -343,12 +343,26 @@ extern "C" int hs_dsound_keep(void* buffer, uint32_t bytes) {
 extern "C" int hs_dsound_fill_kept(void* buffer, int handle) {
     Buffer* b = (Buffer*)buffer;
     if (!hs_audio_store_put || !b || b->primary || b->voice < 0 || b->bits != 16 || b->playing || !b->size) return 0;
+    // Where a replay's time goes (every 100th logs the averages): waiting for the
+    // lock, the voice's reset, the store's copy and silence.
+    static uint64_t s_lock, s_reset, s_put;
+    static uint32_t s_n;
+    uint64_t t0 = hs_perf_counter();
     lock();
+    uint64_t t1 = hs_perf_counter();
     restart(b, 0);
+    uint64_t t2 = hs_perf_counter();
     int ok = hs_audio_store_put(b->voice, handle, b->size / frame_bytes(b));
     if (ok) {
         b->fresh = false;
         b->expect = 0;  // a whole-buffer write from 0 ends where it began
+    }
+    s_lock += t1 - t0; s_reset += t2 - t1; s_put += hs_perf_counter() - t2;
+    if (++s_n == 100) {
+        uint64_t q = hs_perf_frequency();  // ticks to microseconds, over 100
+        hs_log("sound replay cost, 100 replays: the lock %u us each, the reset %u, the copy and silence %u",
+               (unsigned)(s_lock * 10000 / q), (unsigned)(s_reset * 10000 / q), (unsigned)(s_put * 10000 / q));
+        s_lock = s_reset = s_put = 0; s_n = 0;
     }
     unlock();
     return ok;

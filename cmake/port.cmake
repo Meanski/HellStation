@@ -341,6 +341,8 @@ function(hs_port_link target)
         endif()
         # backend/ps2/crash.cpp checks every ReferThreadStatus call's status pointer.
         target_link_options(${target} PRIVATE -Wl,--wrap=ReferThreadStatus)
+        # backend/ps2/crash.cpp times the main thread's calls to the IOP.
+        target_link_options(${target} PRIVATE -Wl,--wrap=SifCallRpc)
         # backend/ps2/memory.cpp replaces libcglue's _sbrk; pull it before libc asks.
         target_link_options(${target} PRIVATE -Wl,-u,_sbrk)
     endif()

@@ -33,9 +33,10 @@ renderer, DualShock 2 input, and a build tuned for the EE.
 > the game from a USB stick: main menu, character select and the Rogue Encampment, with the
 > music on the console's own sound chip. Getting there took fixing the misaligned memory
 > accesses PCSX2 quietly allows and a real EE refuses (the rest are now done in software
-> and logged). On the console it **stutters whenever you move**: the game loads sprites
-> and sounds as they come into view, and each read from the USB stick takes about 10 ms,
-> where PCSX2's were instant. That is the work now. On PCSX2 it fits a retail PS2's 32 MB,
+> and logged). On the console, town has small stutters left (as of 6 December) and **fights
+> still stutter**: the game loads tiles, sprites and sounds as they come into view from a
+> USB 1.1 port that gives about 600 KB/s, and a fight is about 40 ms of work a frame on
+> the real CPU before any waiting. That is the work now. On PCSX2 it fits a retail PS2's 32 MB,
 > plays its sound on the PS2's sound chip and boots from a disc image. The numbers are below
 > and in the [dev log](PORTING_LOG.md).
 
@@ -69,7 +70,7 @@ renderer, DualShock 2 input, and a build tuned for the EE.
 | ❓ | Not tried yet: long sessions |
 | ✅ | Naming a character with the pad (L3+R3, then the D-pad) |
 | ✅ | **Boots and plays on a real PS2** (SCPH-70002, FreeMcBoot): from a USB stick by uLaunchELF ([`tools/port/make-usb.sh`](tools/port/make-usb.sh)) or over the network by ps2link; menus, town and sound work |
-| ⚠️ | On the console: stutters while moving (each read from the USB stick takes ~10 ms, and the game loads what comes into view as you walk); smooth standing still |
+| ⚠️ | On the console: town has small stutters left; walking onto new ground and fights stutter (tiles, sprites and sounds are read as they come into view, from a USB 1.1 port at ~600 KB/s) |
 | ⚠️ | On the console: the disc image through Open PS2 Loader hangs at boot (in patching the BIOS's file module) |
 
 ## Fitting in 32 MB

@@ -117,8 +117,14 @@ int claim_sleeper(int self, uint32_t deadline) {
 // waiters poll as before. Polling alone cost the main thread about 7 ms each time it
 // met Storm's stream lock held by the I/O thread, 360 times in a bad 250 frames:
 // 17.5 s of a 120 s fight (PORTING_LOG, 2026-12-03).
+static void lock_slow(hs_mutex* m);
 extern "C" void hs_mutex_lock(hs_mutex* m) {
     if (hs_mutex_trylock(m)) return;
+    uint64_t t0 = hs_perf_counter();
+    lock_slow(m);
+    hs_block_note_held(__builtin_return_address(0), (uint32_t)((hs_perf_counter() - t0) * 1000000 / hs_perf_frequency()), 0);
+}
+static void lock_slow(hs_mutex* m) {
     start_timekeeper();
     int self = ee_tid(), me = self + 1;
     for (;;) {

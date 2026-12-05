@@ -279,10 +279,12 @@ void WINAPI EnterCriticalSection(LPCRITICAL_SECTION cs) {
     // decodes the I/O thread may be waiting on (overrides/dcc_timing.cpp).
     if (!hs_mutex_trylock(cs_mutex(cs))) {
         if (hs_sprite_decodes_run && &hs_sprite_draw_thread && (int)hs_thread_id() == hs_sprite_draw_thread) {
+            uint64_t t0 = hs_perf_counter();
             while (!hs_mutex_trylock(cs_mutex(cs))) {
                 hs_sprite_decodes_run();
                 hs_sleep_ms(1);
             }
+            hs_block_note_held(__builtin_return_address(0), (uint32_t)((hs_perf_counter() - t0) * 1000000 / hs_perf_frequency()), 1);
         } else {
             hs_mutex_lock(cs_mutex(cs));
         }

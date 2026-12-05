@@ -522,6 +522,7 @@ HS_CODEC_CC D2AsyncData_Line0x128* STRUCT_AllocAsyncData_Line0x128(D2PoolManager
 }
 }  // namespace Fog::Src::AsyncData
 
+void hs_main_read_note(D2MPQFileStrc* file, uint32_t bytes, uint32_t ms);
 namespace Fog::Source::SFile {
 HS_CODEC_CC int ERRORMANAGER_FReadFile(D2MPQFileStrc* pFileHandle, void* pOutputBuffer, uint32_t nBytesToRead,
                                        uint32_t* pBytesRead, _OVERLAPPED* lpOverlapped, D2StormAsyncCompletionStrc* pCompletion,
@@ -548,10 +549,75 @@ HS_CODEC_CC int ERRORMANAGER_FReadFile(D2MPQFileStrc* pFileHandle, void* pOutput
         if (pBytesRead) memcpy(pBytesRead, &nBytesToRead, sizeof nBytesToRead);
         return 1;
     }
-    return hs_orig_ERRORMANAGER_FReadFile(pFileHandle, pOutputBuffer, nBytesToRead, pBytesRead, lpOverlapped, pCompletion,
-                                          dwReadFlags);
+    // The main thread's own reads, by kind of file (hs_main_reads_report, with the frame
+    // report): on the console they were 7.5 s of a fight's 20 (2026-12-06), and not
+    // sprites, which the loader thread reads.
+    if (hs_sprite_main_thread != (int)hs_thread_id() || lpOverlapped)
+        return hs_orig_ERRORMANAGER_FReadFile(pFileHandle, pOutputBuffer, nBytesToRead, pBytesRead, lpOverlapped, pCompletion,
+                                              dwReadFlags);
+    uint32_t t0 = hs_ticks_ms();
+    int r = hs_orig_ERRORMANAGER_FReadFile(pFileHandle, pOutputBuffer, nBytesToRead, pBytesRead, lpOverlapped, pCompletion,
+                                           dwReadFlags);
+    hs_main_read_note(pFileHandle, nBytesToRead, hs_ticks_ms() - t0);
+    return r;
 }
 }  // namespace Fog::Source::SFile
+
+namespace {
+struct ReadKind { char ext[8]; uint32_t ms, n, bytes; };
+ReadKind g_readKinds[12];
+struct SlowRead { char name[72]; uint32_t ms, bytes; };
+SlowRead g_slowReads[4];
+}  // namespace
+#if defined(__i386__)
+#  define HS_STDCALL __attribute__((__stdcall__))
+#else
+#  define HS_STDCALL
+#endif
+extern "C" HS_STDCALL int hs_SFileGetFileName(D2MPQFileStrc*, char*, int32_t)
+    __asm__("_ZN5Storm6Source5SFile16SFileGetFileNameEP13D2MPQFileStrcPci");
+void hs_main_read_note(D2MPQFileStrc* file, uint32_t bytes, uint32_t ms) {
+    char name[260] = "";
+    hs_SFileGetFileName(file, name, sizeof name);
+    const char* dot = strrchr(name, '.');
+    char ext[8] = "none";
+    if (dot && strlen(dot + 1) < sizeof ext) {
+        size_t i = 0;
+        for (; dot[1 + i]; i++) ext[i] = (char)(dot[1 + i] | 0x20);
+        ext[i] = 0;
+    }
+    for (ReadKind& k : g_readKinds) {
+        if (k.n && strcmp(k.ext, ext)) continue;
+        if (!k.n) memcpy(k.ext, ext, sizeof ext);
+        k.ms += ms; k.n++; k.bytes += bytes;
+        break;
+    }
+    SlowRead* least = &g_slowReads[0];
+    for (SlowRead& sr : g_slowReads)
+        if (sr.ms < least->ms) least = &sr;
+    if (ms > least->ms) {
+        size_t len = strlen(name), from = len > sizeof least->name - 1 ? len - (sizeof least->name - 1) : 0;
+        memcpy(least->name, name + from, len - from + 1);
+        least->ms = ms;
+        least->bytes = bytes;
+    }
+}
+extern "C" void hs_main_reads_report(void) {
+    char line[400];
+    int at = snprintf(line, sizeof line, "  main thread's file reads by kind:");
+    bool any = false;
+    for (ReadKind& k : g_readKinds) {
+        if (k.n && k.ms)
+            at += snprintf(line + at, sizeof line - (size_t)at, " %s %u ms (%u, %u KiB)", k.ext, (unsigned)k.ms, (unsigned)k.n,
+                           (unsigned)(k.bytes >> 10)), any = true;
+        k = ReadKind();
+    }
+    if (any) hs_log("%s", line);
+    for (SlowRead& sr : g_slowReads) {
+        if (sr.ms >= 20) hs_log("    %u ms for %u bytes of %s", (unsigned)sr.ms, (unsigned)sr.bytes, sr.name);
+        sr = SlowRead();
+    }
+}
 
 // How many sprite decodes so far: the sprite cache's cap watches the rate (d2cmp.cpp).
 extern "C" unsigned hs_dcc_decodes(void) { return g_decodes; }

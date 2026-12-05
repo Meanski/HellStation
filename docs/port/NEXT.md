@@ -8,6 +8,24 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-06: town's big hitches were the log; a fight is 40 ms of work plus 30 of waiting.**
+Eight console runs, a measurement each (PORTING_LOG, 2026-12-06). The host log was
+written a line at a time on the game's thread: it is written by its own thread now and
+town's worst frame in 10 s went from 170-490 ms to 68-92 (the owner: a significant
+improvement; smaller stutters remain, single mostly-idle frames of 83-140 ms, cause not
+found). A replayed sound plays where the SPU2 keeps it (12.5 ms to 11 us each). The
+frame report now has the EE's idle time, the main thread's holds at locks and IOP
+calls, and its own file reads by kind of file. A fight on the console: about 40 ms of
+work a frame, spread thin (drawing 23%, kernel calls 16%, memcpy/memset 15%, the rest
+10% or less each), plus about 30 ms waiting for reads the main thread does itself:
+ground tiles one at a time when walking onto new ground (8.5 s of 26), sounds on their
+first play, animation tables. PCSX2 shows none of this: **measure fights on the
+console.** A sound's first play now asks for its file in the background and skips that
+play (`sound_spu_cache.cpp`; a file `sound-wait` turns it off): long frames 139 to
+47-72 in the bench, about one play in five silent; **not yet run or listened to on the
+console**. Next: an area's tiles read before they are walked onto; then the busy 40 ms (who calls memcpy; the
+semaphore traffic of the 2 ms wait loops).
+
 **2026-12-05 (later): measured on the console, a fight is short of data, not CPU.**
 `stick-test` (a file beside the ELF) timed the owner's stick: a read at a new place is
 about 12 ms + 1.35 ms a KiB aligned (30-40% more unaligned), 725 KB/s in a row; the

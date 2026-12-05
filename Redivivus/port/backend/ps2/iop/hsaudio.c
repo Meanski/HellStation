@@ -26,6 +26,15 @@ static u32 g_buffer[HSA_RPC_BUFFER / 4] __attribute__((aligned(64)));
 
 static u16 voice_entry(int voice, u16 what) { return (u16)(SD_VOICE(voice / 24, voice % 24) | what); }
 
+// Waits for core 0's transfer. The library's own wait (sceSdVoiceTransStatus(0, 1))
+// took 2.0 ms a transfer whatever its size in PCSX2 (530 transfers timed, 2026-12-05),
+// which made a replayed sound 6-7 ms there and 12.5 on the console: asked instead,
+// 100 us apart.
+static void trans_wait(void) {
+    int i;
+    for (i = 0; i < 2000 && sceSdVoiceTransStatus(0, 0) == 0; i++) DelayThread(100);
+}
+
 static void init_spu(void) {
     int core;
     sceSdInit(0);
@@ -66,7 +75,7 @@ static void* rpc(int fno, void* data, int size) {
         u32 bytes = a[1];
         if (bytes && bytes <= HSA_RPC_BUFFER - HSA_HEADER) {
             sceSdVoiceTrans(0, SD_TRANS_WRITE | SD_TRANS_MODE_DMA, (u8*)a + HSA_HEADER, (u32*)a[0], bytes);
-            sceSdVoiceTransStatus(0, 1);
+            trans_wait();
         }
         a[0] = bytes;
         break;
@@ -113,8 +122,78 @@ static void* rpc(int fno, void* data, int size) {
         u32 bytes = a[1];
         if (bytes && bytes <= HSA_RPC_BUFFER - HSA_HEADER) {
             sceSdVoiceTrans(0, SD_TRANS_READ | SD_TRANS_MODE_DMA, (u8*)a + HSA_HEADER, (u32*)a[0], bytes);
-            sceSdVoiceTransStatus(0, 1);
+            trans_wait();
         }
+        break;
+    }
+    case HSA_FILL: {
+        // A kept sound put back into a ring without leaving the IOP: each op copies
+        // SPU2 memory to SPU2 memory through this buffer (or writes silent blocks when
+        // its source is 0), setting each block's loop flags for its place in the ring
+        // (a[1] blocks; 0: no ring, plain blocks). Through the EE it was a read and a
+        // write of the data a chunk, 12.5 ms a sound on the console (2026-12-05).
+        u32 i, n = a[0], ring = a[1], op[12];
+        u32 usRead = 0, usWrite = 0, transfers = 0, sec, us0, us1;  // replied, for the EE's log
+        iop_sys_clock_t c0, c1;
+        u8* d = (u8*)a + HSA_HEADER;
+        if (n > 3) n = 3;
+        memcpy(op, &a[2], sizeof op);  // the scratch starts at byte 64, past the ops, but keep them anyway
+        for (i = 0; i < n; i++) {
+            u32 from = op[i * 4], to = op[i * 4 + 1], bytes = op[i * 4 + 2], block = op[i * 4 + 3], done, k;
+            u32 quiet = from && ring != HSA_FILL_ONE_SHOT ? a[14] : 0;  // silent bytes to follow a copy, in the same write
+            if (quiet && bytes + quiet <= HSA_RPC_BUFFER - HSA_HEADER) {
+                GetSystemTime(&c0);
+                sceSdVoiceTrans(0, SD_TRANS_READ | SD_TRANS_MODE_DMA, d, (u32*)from, bytes);
+                trans_wait();
+                memset(d + bytes, 0, quiet);
+                for (k = bytes; k < bytes + quiet; k += 16) d[k] = 12;
+                for (k = 0; k < bytes + quiet; k += 16, block++)
+                    d[k + 1] = !ring ? 0x02 : block == 0 ? 0x06 : block == ring - 1 ? 0x03 : 0x02;
+                sceSdVoiceTrans(0, SD_TRANS_WRITE | SD_TRANS_MODE_DMA, d, (u32*)to, bytes + quiet);
+                trans_wait();
+                GetSystemTime(&c1);
+                SysClock2USec(&c0, &sec, &us0);
+                us0 += sec * 1000000;
+                SysClock2USec(&c1, &sec, &us1);
+                usWrite += us1 + sec * 1000000 - us0;
+                transfers += 2;
+                continue;
+            }
+            for (done = 0; done < bytes;) {
+                u32 part = bytes - done;
+                if (part > HSA_RPC_BUFFER - HSA_HEADER) part = HSA_RPC_BUFFER - HSA_HEADER;
+                if (from) {
+                    GetSystemTime(&c0);
+                    sceSdVoiceTrans(0, SD_TRANS_READ | SD_TRANS_MODE_DMA, d, (u32*)(from + done), part);
+                    trans_wait();
+                    GetSystemTime(&c1);
+                    SysClock2USec(&c0, &sec, &us0);
+                    us0 += sec * 1000000;
+                    SysClock2USec(&c1, &sec, &us1);
+                    usRead += us1 + sec * 1000000 - us0;
+                    transfers++;
+                } else {
+                    memset(d, 0, part);
+                    for (k = 0; k < part; k += 16) d[k] = 12;  // filter 0, shift 12: silence
+                }
+                for (k = 0; k < part; k += 16, block++)
+                    d[k + 1] = ring == HSA_FILL_ONE_SHOT ? (done + k + 16 == bytes ? 0x01 : 0x02)
+                             : !ring ? 0x02 : block == 0 ? 0x06 : block == ring - 1 ? 0x03 : 0x02;
+                GetSystemTime(&c0);
+                sceSdVoiceTrans(0, SD_TRANS_WRITE | SD_TRANS_MODE_DMA, d, (u32*)(to + done), part);
+                trans_wait();
+                GetSystemTime(&c1);
+                SysClock2USec(&c0, &sec, &us0);
+                us0 += sec * 1000000;
+                SysClock2USec(&c1, &sec, &us1);
+                usWrite += us1 + sec * 1000000 - us0;
+                transfers++;
+                done += part;
+            }
+        }
+        a[0] = usRead;
+        a[1] = usWrite;
+        a[2] = transfers;
         break;
     }
     default:

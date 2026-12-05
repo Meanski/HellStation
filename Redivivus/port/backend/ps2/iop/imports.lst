@@ -25,6 +25,8 @@ I_CreateThread
 I_StartThread
 I_GetThreadId
 I_DelayThread
+I_GetSystemTime
+I_SysClock2USec
 thbase_IMPORTS_end
 
 libsd_IMPORTS_start

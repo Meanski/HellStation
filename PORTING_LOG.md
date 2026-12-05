@@ -3173,3 +3173,78 @@ over 3.5%: the fight is short of data, not of CPU. Whole-file reads are now alig
   550 KB/s; the cache is too small for what a fight touches and there is no memory for a
   bigger one. What is left is less demand (fewer facings, the parked idea), a faster
   medium, or accepting hitching when new monsters appear.
+
+## 2026-12-06: eight console runs; the log itself was town's hitching; what a fight's time is
+
+In short: the big hitches in town were the port's own log, written to the host a line
+at a time on the game's thread (170-490 ms every 250 frames down to 68-92 on the
+console; the owner: "SIGNIFICANT improvement in town"). A replayed sound went from
+12.5 ms of the main thread to 11 us. Fights are still rough: measured on the console
+they are about 40 ms of work a frame plus 30 of waiting for the game's own reads.
+
+Yesterday's entry blamed the stick for everything. Half of a fight's slow-frame time
+on the console turned out to be in none of the things the frame log counted, so the
+day went on measuring instead of guessing, a console run for each question.
+
+- **Replayed sounds played where they are kept.** A sound that plays again was copied
+  from the replay store into its voice's ring through the RPC buffer, with 0.74 s of
+  silence behind it: 17 KiB through the SPU2 for a 4 KiB sound, 12.5 ms of the main
+  thread on the console (6.8 in PCSX2), 364 times in 22 s of one fight and 1.4 s of
+  every 10 in town. SPU2 transfers cost by the byte (about 2 ms for 4-9 KiB in PCSX2;
+  doing the copy on the IOP, our own wait for the transfer, and one write for sound and
+  silence all changed nothing). Now the voice is pointed at the store entry, as a
+  voice on a kept loop is (`hs_audio_store_put`, `Voice::shot`); the entry's last block
+  carries flag 1, which ends and mutes the voice on the hardware; the play position of
+  such a voice is the clock's; the store never writes over an entry a voice points at.
+  11 us a replay on the console, 791 replays in 175 ms. The owner was asked to listen on the first
+  run with it and reported nothing wrong then or in the three runs after.
+  It did not change how the game felt.
+- **An unaligned access done in software costs 1.6 us** on the console (2,000 timed at
+  boot, `hs_unaligned_selftest`): the fight's few hundred a frame are nothing.
+- **Locks, critical sections and IOP calls** on the main thread, timed by call site
+  (`hs_block_note_held`; `-Wl,--wrap=SifCallRpc`): 2.3 s of 55 s of unexplained
+  long-frame time. Not it.
+- **The EE's idle time, measured** by a thread below every other that only reads the
+  cycle counter (`idle_counter`, backend/ps2/video.cpp): in the frame report and on
+  every long frame's line. Town: 25 ms of work in a 40 ms frame. A fight window of 250
+  frames at 72 ms: 40 ms of work, 32 idle. With that thread running, the profiler's
+  "outside the program" is gone (idle samples land in `idle_counter`).
+- **The profile of that fight window**, by kind, as a share of the EE's busy time:
+  drawing 23%, kernel calls (semaphores, timers, thread switches) 16%, memcpy/memset
+  15%, game logic 10%, sprite decoding 10%, streamed sound 9%, file unpacking 6%,
+  logging 2%. No function over 5.1% (memcpy). PCSX2 runs the same fight at 40 ms a
+  frame: its timing does not show this.
+- **The log.** Each line was a write to `host:hs.log` and a second to stdout, on the
+  thread that logged it: about 5 ms a line over ps2link. The frame report every 250
+  frames was a 170-250 ms hitch (466 ms every 2,000 frames); 77 of a quiet stretch's
+  171 long frames were on report frames and most of the rest on whole seconds. Lines
+  now gather in the RAM ring and a thread above the main thread writes what has
+  gathered twice a second in one write (`host_writer`, backend/ps2/main.cpp; a file
+  `log-lines` beside the ELF keeps the old way, for a hang's last lines). Town's worst
+  frame in 10 s: 68-92 ms. What is left there: single frames of 83-140 ms, mostly
+  idle, a few every 10 s, cause not found.
+- **What the main thread waits for in a fight**, by file (the frame report's "main
+  thread's file reads by kind", `hs_main_read_note` in dcc_timing.cpp): walking onto
+  new ground, ground tiles read one at a time (`.dt1`: 180 reads, 8.5 s of a 26 s
+  window, 47 ms each where a window fill is 25); in a fight, sounds on their first
+  play (`.wav`: 18 reads a window, 68-200 ms each), animation tables (`.cof`, 75 ms),
+  and a sprite's 15-byte header now and then (110 ms). Once an area's tiles and
+  sounds have been met, a window runs at 42 ms a frame.
+- **The sprite loader standing aside for the game's own reads, tried and dropped**:
+  nothing new started in the loader while the drawing thread was in a read or within
+  60 ms of one. In the bench it never once had to wait: the loader starts a file the
+  moment the drawing thread asks for a sprite, and the drawing thread's own read comes
+  later in the frame and finds that file's transfer already under way.
+- **A sound's first play no longer reads its file on the drawing thread** (not yet run
+  on the console). GAME/Sound.cpp asks `SOUNDHDR_LoadSoundFile` with force for a sound
+  about to play that isn't loaded; `overrides/sound_spu_cache.cpp` now asks without, as
+  the game does for an `Async_Only` row: the file is read in the background, that play
+  is skipped, and the next finds it loaded. Room is made first with the eviction's
+  second pass, as a forced load makes it (without that the cache filled, every load
+  was refused and nothing played: 351 plays skipped, 2 sounds heard). Stick-speed
+  bench: the drawing thread's `.wav` reads 6.7 s (82) to 0.12 s (4); in-play long
+  frames 139 to 47-72. The price: 131 first plays skipped against 518 sounds played in
+  one bench, several asks for some sounds (a file loaded but not yet played is the
+  first to go when the 256 KiB cache needs room). A file `sound-wait` beside the ELF
+  keeps the game's way. To do if it is kept: convert a file for the replay store when
+  its load completes, so it doesn't wait in the cache for a second play.

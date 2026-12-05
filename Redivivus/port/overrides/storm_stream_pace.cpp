@@ -79,9 +79,13 @@ extern "C" DWORD WINAPI hs_orig_WaitForSingleObject(HANDLE h, DWORD timeout) {
     if (timeout == INFINITE && hs_Storm_ioEvent && h != hs_Storm_ioEvent) SetEvent(hs_Storm_ioEvent);
     if (timeout == INFINITE && hs_sprite_decodes_run && &hs_sprite_draw_thread &&
         (int)hs_thread_id() == hs_sprite_draw_thread) {
+        // Timed by the game's call site as well (the 2 ms waits below all report this
+        // function's address): what the drawing thread waits on, for the frame report.
+        void* site = __builtin_return_address(0);
+        uint32_t t0 = hs_ticks_ms();
         for (;;) {
             DWORD r = WaitForSingleObject(h, 2);
-            if (r != WAIT_TIMEOUT) return r;
+            if (r != WAIT_TIMEOUT) { hs_block_note_site(site, hs_ticks_ms() - t0); return r; }
             hs_sprite_decodes_run();
         }
     }

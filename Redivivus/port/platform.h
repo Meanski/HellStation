@@ -94,6 +94,8 @@ void hs_mark_main_thread(void);                         // the calling thread is
 void hs_block_note(int kind, uint32_t ms, uint32_t n);  // kind 0 read (n bytes), 1 wait, 2 sleep; main thread only
 void hs_block_note_site(void* ra, uint32_t ms);         // a main-thread wait, by call site
 void hs_block_sites_report(void);                       // logs the top sites and starts over
+void hs_block_note_held(void* ra, uint32_t us, int kind);  // the main thread held up at a lock (0), a critical section (1) or a call to the IOP (2), by call site
+uint32_t hs_block_held_us(void);                        // all of that since boot, for the report of long frames
 void hs_block_stats_take(hs_block_stats* out);          // and reset
 void hs_block_stats_peek(hs_block_stats* out);          // without resetting
 int64_t  hs_time_now(void);           // seconds since 1970, UTC

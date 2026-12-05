@@ -192,3 +192,18 @@ void hs_unaligned_report(void) {
     hs_log("%s", line);
     s_last = total;
 }
+
+// What one of them costs, timed at boot: 2,000 word loads from an odd address (a
+// handful of microseconds each would make the fight's few hundred a frame matter).
+// PCSX2 does them without a fault, so its figure is the loop alone.
+void hs_unaligned_selftest(void) {
+    static uint8_t buf[16] = {1, 2, 3, 4, 5, 6, 7, 8};
+    volatile uint32_t* p = (volatile uint32_t*)(buf + 1);
+    asm volatile("" : "+r"(p));  // an address the compiler can't see is odd
+    uint32_t before = g_total, sum = 0;
+    uint64_t t0 = hs_perf_counter();
+    for (int i = 0; i < 2000; i++) sum += *p;
+    uint32_t us = (uint32_t)((hs_perf_counter() - t0) * 1000000 / hs_perf_frequency());
+    hs_log("unaligned: 2000 loads from an odd address took %u us (%u faulted, sum %08x): %u.%u us each", (unsigned)us,
+           (unsigned)(g_total - before), (unsigned)sum, (unsigned)(us / 2000), (unsigned)(us % 2000 / 200));
+}

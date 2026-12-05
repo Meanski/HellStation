@@ -66,10 +66,48 @@ void hs_prof_start(void);            // profiler.cpp: no-ops without -DHS_PROFIL
 void hs_prof_report(unsigned frame);
 uint32_t hs_ps2_frame_no(void);
 void hs_block_wait_hist_report(void);  // win32/blockstats.cpp
+void hs_block_held_report(void);
+extern "C" void hs_main_reads_report(void) __attribute__((weak));  // overrides/dcc_timing.cpp
 
 extern "C" {
 
+// How long the EE had nothing to run, measured by a thread below every other that
+// only reads the cycle counter: a step of under 2,000 cycles between two readings
+// is time it ran, anything longer is time something else did. For the frame report
+// and each long frame: time not idle and not in a counted wait is work on the EE
+// (the main thread's or another's); idle time is someone waiting for the IOP.
+namespace {
+volatile uint64_t g_idleCycles;
+uint8_t g_idleStack[4096] __attribute__((aligned(16)));
+void idle_counter(void*) {
+    uint32_t last;
+    __asm__ volatile("mfc0 %0, $9" : "=r"(last));
+    for (;;) {
+        uint32_t now;
+        __asm__ volatile("mfc0 %0, $9" : "=r"(now));
+        uint32_t d = now - last;
+        if (d < 2000) g_idleCycles = g_idleCycles + d;
+        last = now;
+    }
+}
+void idle_counter_start() {
+    static bool started;
+    if (started) return;
+    started = true;
+    ee_thread_t t = {};
+    t.func = (void*)idle_counter;
+    t.stack = g_idleStack;
+    t.stack_size = sizeof g_idleStack;
+    t.gp_reg = &_gp;
+    t.initial_priority = 126;
+    int id = CreateThread(&t);
+    if (id >= 0) StartThread(id, nullptr);
+}
+uint32_t idle_ms() { return (uint32_t)(g_idleCycles / 294912); }  // the EE's 294.912 MHz
+}  // namespace
+
 int hs_video_open(int width, int height, const char*) {
+    idle_counter_start();
     if (!g_gs) {
         g_gs = gsKit_init_global();
         g_gs->PSM = GS_PSM_CT24;
@@ -119,6 +157,7 @@ extern "C" void hs_sound_loops_pump(void) __attribute__((weak));  // overrides/s
 extern "C" void hs_sprite_frame_boundary(void) __attribute__((weak));  // overrides/dcc_timing.cpp
 extern "C" void hs_dcc_totals(uint32_t* decodes, uint32_t* decodeUs, uint32_t* cacheUs) __attribute__((weak));  // overrides/dcc_timing.cpp
 extern "C" uint32_t hs_audio_main_append_us(void);  // audio.cpp
+extern "C" uint32_t hs_sound_replay_us(void) __attribute__((weak));  // overrides/sound_spu_cache.cpp
 void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, const uint32_t* palette) {
     if (hs_sound_loops_pump) hs_sound_loops_pump();
     if (hs_sprite_frame_boundary) hs_sprite_frame_boundary();  // background sprite loads' decodes
@@ -189,10 +228,10 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
     // thread's waits on other threads and its own file reads, sound it converted
     // itself. What is left over is the game's own work and drawing.
     {
-        static uint32_t pDec, pDecUs, pCacheUs, pAudioUs, hitches;
+        static uint32_t pDec, pDecUs, pCacheUs, pAudioUs, pHeldUs, pIdle, hitches;
         static hs_block_stats pb;
         static uint32_t pFrame;
-        uint32_t dec = 0, decUs = 0, cacheUs = 0, audioUs = hs_audio_main_append_us();
+        uint32_t dec = 0, decUs = 0, cacheUs = 0, audioUs = hs_audio_main_append_us() + (hs_sound_replay_us ? hs_sound_replay_us() : 0);
         if (hs_dcc_totals) hs_dcc_totals(&dec, &decUs, &cacheUs);
         hs_block_stats b;
         hs_block_stats_peek(&b);
@@ -201,12 +240,15 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
             hitches++;
             uint32_t d = (decUs - pDecUs) / 1000, c = (cacheUs - pCacheUs) / 1000, w = b.waitMs - pb.waitMs, r = b.readMs - pb.readMs,
                      a = (audioUs - pAudioUs) / 1000, known = d + c + w + r + a;
-            hs_log("long frame %u: %u ms: %u decodes %u ms, sprite store %u ms, waits %u ms (%u), reads %u ms (%u KiB), sound %u ms, the rest %u ms",
+            // Held at locks, critical sections and IOP calls: overlaps the figures before it
+            // (a decode or a sound write is partly an IOP call), so it isn't taken off the rest.
+            hs_log("long frame %u: %u ms: %u decodes %u ms, sprite store %u ms, waits %u ms (%u), reads %u ms (%u KiB), sound %u ms, the rest %u ms; held at locks and IOP calls %u ms; the EE idle %u ms",
                    (unsigned)g_frameNo, (unsigned)dt, (unsigned)(dec - pDec), (unsigned)d, (unsigned)c, (unsigned)w,
                    (unsigned)(b.waits - pb.waits), (unsigned)r, (unsigned)(b.readKiB - pb.readKiB), (unsigned)a,
-                   (unsigned)(dt > known ? dt - known : 0));
+                   (unsigned)(dt > known ? dt - known : 0), (unsigned)((hs_block_held_us() - pHeldUs) / 1000),
+                   (unsigned)(idle_ms() - pIdle));
         }
-        pDec = dec; pDecUs = decUs; pCacheUs = cacheUs; pAudioUs = audioUs; pb = b; pFrame = g_frameNo + 1;
+        pDec = dec; pDecUs = decUs; pCacheUs = cacheUs; pAudioUs = audioUs; pHeldUs = hs_block_held_us(); pIdle = idle_ms(); pb = b; pFrame = g_frameNo + 1;
     }
     if (++g_frameNo % 250 == 0) {
         uint32_t avg10 = windowStart ? (now - windowStart) * 10 / 250 : 0;  // tenths of a ms
@@ -225,6 +267,14 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
                (unsigned)b.allWaits, (unsigned)b.allSleepMs, (unsigned)b.allSleeps);
         hs_block_sites_report();
         hs_block_wait_hist_report();
+        hs_block_held_report();
+        if (hs_main_reads_report) hs_main_reads_report();
+        {
+            static uint32_t s_idle, s_at;
+            hs_log("  the EE idle %u ms of %u", (unsigned)(idle_ms() - s_idle), (unsigned)(now - s_at));
+            s_idle = idle_ms();
+            s_at = now;
+        }
         worst = slow = 0;
         windowStart = now;
     }

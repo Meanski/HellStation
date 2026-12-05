@@ -49,6 +49,7 @@ enum Sink { kPending, kHost, kCard, kRingOnly };
 Sink g_sink = kPending;
 int g_fd = -1;
 unsigned g_flushed;     // ring position written to g_fd so far
+bool g_hostWriter;      // the host log is written by its own thread (start_host_writer), not line by line
 unsigned g_cardBytes;   // bytes written to the card's log
 constexpr unsigned kCardBatch = 8 << 10;    // a card write per 8 KiB of log, not per line
 constexpr unsigned kCardLimit = 512 << 10;  // then stop: the card also holds the saves
@@ -139,10 +140,38 @@ void emit(const char* prefix, const char* fmt, va_list ap) {
     buf[len] = '\n';
     buf[len + 1] = 0;
     ring_append(buf, len + 1);
-    if (g_sink == kHost) write_ring_to_fd();
+    if (g_sink == kHost && !g_hostWriter) write_ring_to_fd();
     else if (g_sink == kCard && hs_log_ring_pos - g_flushed >= kCardBatch) write_ring_to_fd();
     sio_put(buf);
-    if (g_sink == kHost) std::fputs(buf, stdout);  // ps2client shows it on hardware
+    if (g_sink == kHost && !g_hostWriter) std::fputs(buf, stdout);  // ps2client shows it on hardware
+}
+
+// The host log's writer. A line written where it is logged is a round trip to the
+// host (and a second for stdout) on the thread that logged it: about 5 ms a line on
+// the console, so the frame report every 250 frames was a 170-250 ms hitch in town
+// (466 ms every 2,000), and 77 of a quiet stretch's 171 long frames were on report
+// frames (2026-12-06). Lines now wait in the ring; this thread, above the main
+// thread so it is never starved, writes what has gathered twice a second in one
+// write and waits for the host while the game runs. A crash or a fatal error
+// writes the rest itself (hs_log_flush).
+uint8_t g_writerStack[16384] __attribute__((aligned(16)));
+void host_writer(void*) {
+    for (;;) {
+        usleep(500000);
+        if (g_sink == kHost && g_fd >= 0 && hs_log_ring_pos != g_flushed) write_ring_to_fd();
+    }
+}
+void start_host_writer() {
+    ee_thread_t t = {};
+    t.func = (void*)host_writer;
+    t.stack = g_writerStack;
+    t.stack_size = sizeof g_writerStack;
+    t.gp_reg = &_gp;
+    t.initial_priority = 0;
+    int id = CreateThread(&t);
+    if (id < 0) return;
+    g_hostWriter = true;
+    StartThread(id, nullptr);
 }
 }  // namespace
 
@@ -176,6 +205,13 @@ static void start_log(bool fromDisc) {
     if (g_sink == kPending) g_sink = kRingOnly;
     if (g_sink != kRingOnly) write_ring_to_fd();
     hs_log("log: %s", g_sink == kHost ? "host:hs.log" : g_sink == kCard ? kCardLog : "RAM ring only (couldn't open a log file)");
+    // A file log-lines beside the ELF keeps the host log line by line (a hang's last
+    // lines reach the file; every line costs the thread that logs it a round trip).
+    if (g_sink == kHost) {
+        int probe = open("host:log-lines", O_RDONLY);
+        if (probe >= 0) close(probe);
+        else start_host_writer();
+    }
 }
 
 // Writes what the ring holds beyond the log file (the card's batch, after a
@@ -221,6 +257,7 @@ __attribute__((constructor(101))) static void hs_early_marker(void) {
 
 void hs_install_terminate_handler();
 
+void hs_unaligned_selftest(void);  // unaligned.cpp
 extern "C" void hs_lwlr_probe();  // lwlr_probe.cpp (temporary)
 void hs_memcpy_selftest(void);    // memcpy.cpp
 
@@ -348,6 +385,7 @@ static void stick_test(void) {
 }
 extern "C" void hs_ps2_usb_check(const char* dir);
 extern "C" int hs_storm_budget_kept;
+extern "C" int hs_sound_wait;
 extern "C" int hs_keep_background_sprite_loads, hs_sync_sprite_loads, hs_read_trace, hs_sprite_async_off, hs_slow_stick_ms;
 extern "C" int hs_gs_renderer, hs_gs_menus;  // video.cpp
 int main(int argc, char** argv) {
@@ -402,6 +440,7 @@ int main(int argc, char** argv) {
         boot_trace("  %s", ok ? "ready" : "no d2data.mpq there");
     }
     hs_crash_install();
+    hs_unaligned_selftest();
     hs_install_terminate_handler();
     hs_lwlr_probe();
     hs_memcpy_selftest();
@@ -464,6 +503,8 @@ int main(int argc, char** argv) {
         if (fd >= 0) { close(fd); hs_sprite_async_off = 1; hs_log("test: sprites loaded when first drawn, the frame waiting (sprite-wait)"); }
         fd = open("host:storm-budget", O_RDONLY);  // overrides/storm_stream_pace.cpp
         if (fd >= 0) { close(fd); hs_storm_budget_kept = 1; hs_log("test: Storm's read budget kept (storm-budget)"); }
+        fd = open("host:sound-wait", O_RDONLY);  // overrides/sound_spu_cache.cpp
+        if (fd >= 0) { close(fd); hs_sound_wait = 1; hs_log("test: a sound's first play waits for its file (sound-wait)"); }
         fd = open("host:stick-test", O_RDONLY);
         if (fd >= 0) { close(fd); stick_test(); }
         fd = open("host:slow-stick", O_RDONLY);  // backend/posix/files.cpp

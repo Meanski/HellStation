@@ -30,6 +30,7 @@
 #include <ee_debug.h>
 #include <fcntl.h>
 #include <kernel.h>
+#include <sifrpc.h>
 #include <unistd.h>
 
 extern "C" char _ftext[], _etext[];
@@ -209,4 +210,17 @@ extern "C" s32 __wrap_ReferThreadStatus(s32 thread_id, ee_thread_status_t* info)
         return -1;
     }
     return __real_ReferThreadStatus(thread_id, info);
+}
+
+// Every call to the IOP, timed for the main thread by its call site (the frame
+// report's "held at an IOP call"): linked with -Wl,--wrap=SifCallRpc (cmake/port.cmake),
+// so ps2sdk's own libraries' calls are in it.
+extern "C" int __real_SifCallRpc(SifRpcClientData_t* client, int rpc_number, int mode, void* send, int ssize, void* receive,
+                                 int rsize, SifRpcEndFunc_t end_function, void* end_param);
+extern "C" int __wrap_SifCallRpc(SifRpcClientData_t* client, int rpc_number, int mode, void* send, int ssize, void* receive,
+                                 int rsize, SifRpcEndFunc_t end_function, void* end_param) {
+    uint64_t t0 = hs_perf_counter();
+    int r = __real_SifCallRpc(client, rpc_number, mode, send, ssize, receive, rsize, end_function, end_param);
+    hs_block_note_held(__builtin_return_address(0), (uint32_t)((hs_perf_counter() - t0) * 1000000 / hs_perf_frequency()), 2);
+    return r;
 }

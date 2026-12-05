@@ -37,12 +37,21 @@
 #  define HS_FC __attribute__((__fastcall__))
 #endif
 
+#if defined(HS_FAKE_I386)
+#  define HS_SC_STD
+#elif defined(__i386__)
+#  define HS_SC_STD __attribute__((__stdcall__))
+#else
+#  define HS_SC_STD
+#endif
 extern "C" {
 HS_FC int hs_orig_LoadWavData(void* smp, int* wav, uint32_t bytes)
     __asm__("hs_orig__ZN7D2Sound3Src10D2SoundSmp30SOUNDSMP_LoadWavDataIntoBufferEP14D2SoundSmpStrcPij");
 HS_FC void hs_orig_LoadSoundFile(int32_t id, int32_t forceSync, int32_t respectRecency)
     __asm__("hs_orig__ZN8D2Client5Sound8SoundHdr22SOUNDHDR_LoadSoundFileEiii");
 HS_FC uint8_t* hs_sc_SoundRow(int32_t id) __asm__("_ZN8D2Client5Sound8SoundHdr27TXT_sounds_GetLineBySoundIdEi");
+HS_SC_STD int hs_sc_Evict(int32_t bytes, int32_t multiPass, int32_t respectRecency)
+    __asm__("_ZN8D2Client5Sound8SoundHdr31SOUNDHDR_EvictLeastRecentlyUsedEiii");
 HS_FC void hs_sc_UpdateLRU(int32_t id) __asm__("_ZN8D2Client5Sound8SoundHdr27SOUNDHDR_UpdateLRUTimestampEi");
 HS_FC void hs_sc_SoundPath(int32_t id, char* out) __asm__("_ZN8D2Client5Sound8SoundHdr23SOUNDHDR_BuildSoundPathEiPc");
 HS_FC void* hs_sc_Alloc(uint32_t n, const char* file, int32_t line, int32_t z)
@@ -54,6 +63,7 @@ HS_FC void* hs_sc_LoadFile(void* pool, char* path, uint32_t* size, const char* f
 int hs_dsound_keep(void* buffer, uint32_t bytes);
 int hs_dsound_fill_kept(void* buffer, int handle);
 }
+extern "C" { int hs_sound_wait __attribute__((weak)); }  // backend/ps2/main.cpp: a file sound-wait
 extern CRITICAL_SECTION gSoundSmpCs;  // D2Sound's sample lock (Sound.cpp)
 extern uint32_t hs_D2Client_gnSoundBufferBytesLoaded;  // SoundHdr.cpp's byte count, globalized by rename
 
@@ -104,7 +114,7 @@ Kept* kept_slot(int32_t id) {
     return &g_kept[(uint32_t)id & 511];  // full: overwrite (a stale handle only costs a file read)
 }
 
-uint32_t g_tokensMade, g_swapped, g_filled, g_refilled;
+uint32_t g_tokensMade, g_swapped, g_filled, g_refilled, g_firstPlaysPutOff, g_playsWhileLoading;
 uint64_t g_keepUs, g_fillUs;  // time in the store's copies, for the report
 uint64_t hs_ticks_us() { return hs_perf_counter() * 1000000 / hs_perf_frequency(); }
 
@@ -248,14 +258,55 @@ extern "C" HS_FC void hs_sc_LoadSoundFile(int32_t id, int32_t forceSync, int32_t
             }
         }
     }
+    // A sound about to play that isn't loaded (GAME/Sound.cpp asks with forceSync set
+    // and respectRecency 0, unless the row is Async_Only): the game read the file there
+    // and then, on the drawing thread: 68-200 ms each on the console's stick, 18 of them
+    // in 250 frames of a fight (2026-12-06). Asked for in the background instead, as an
+    // Async_Only row is: this play is skipped (the caller plays nothing unless the row
+    // is loaded on return) and the next one finds it loaded. A file sound-wait beside
+    // the ELF keeps the game's way.
+    // Room is made first, as the game's forced load makes it (the eviction's second
+    // pass, which takes sounds held for units in range): asked without force, a full
+    // cache refuses every load and nothing ever plays (the first bench of this: 351
+    // plays skipped, 2 sounds heard).
+    if (on() && forceSync && !respectRecency && !hs_sound_wait && row && get<int32_t>(row, kLoadState) == 0) {
+        const uint32_t kBudget = 256u << 10, kRoom = 96u << 10;  // sprite_cache_cap.cpp's sound cache; a large effect
+        if (hs_D2Client_gnSoundBufferBytesLoaded + kRoom > kBudget)
+            hs_sc_Evict((int32_t)(hs_D2Client_gnSoundBufferBytesLoaded + kRoom - kBudget), 1, 0);
+        forceSync = 0;
+        g_firstPlaysPutOff++;
+    }
+    // Still loading from an earlier ask: forced, the game would wait here for the read.
+    if (on() && forceSync && !respectRecency && !hs_sound_wait && row && get<int32_t>(row, kLoadState) == 1) {
+        forceSync = 0;
+        g_playsWhileLoading++;
+    }
     hs_orig_LoadSoundFile(id, forceSync, respectRecency);
 }
 
 // For the 30 s audio report (backend/ps2/audio.cpp, via hs_sound_cache_sample).
 extern "C" void hs_sound_replay_report(void) {
+    if (on()) {
+        // Rows by load state: 1 is a background load still under way, 2 loaded (a token or a file).
+        uint32_t pending = 0, loaded = 0, pendingBytes = 0, loadedBytes = 0;
+        for (int32_t id = 1; id < 8192; id++) {
+            uint8_t* row = hs_sc_SoundRow(id);
+            if (!row) break;
+            int32_t st = get<int32_t>(row, kLoadState);
+            if (st == 1) { pending++; pendingBytes += (uint32_t)get<int32_t>(row, kDataBytes); }
+            if (st == 2) { loaded++; loadedBytes += (uint32_t)get<int32_t>(row, kDataBytes); }
+        }
+        hs_log("sound rows: %u loading in the background (%u KiB), %u loaded (%u KiB of files); %u plays skipped while their file was loading",
+               (unsigned)pending, (unsigned)(pendingBytes >> 10), (unsigned)loaded, (unsigned)(loadedBytes >> 10),
+               (unsigned)g_playsWhileLoading);
+    }
     if (on())
         hs_log("sound replay: %u files swapped for tokens, %u loaded as tokens, %u filled from SPU2 (%u ms), %u read again; "
-               "keeping took %u ms",
+               "keeping took %u ms; %u first plays skipped, their files asked for in the background",
                (unsigned)g_swapped, (unsigned)g_tokensMade, (unsigned)g_filled, (unsigned)(g_fillUs / 1000),
-               (unsigned)g_refilled, (unsigned)(g_keepUs / 1000));
+               (unsigned)g_refilled, (unsigned)(g_keepUs / 1000), (unsigned)g_firstPlaysPutOff);
 }
+
+// For the report of long frames (backend/ps2/video.cpp): the main thread's time
+// keeping sounds in the store and putting them back, which counts as sound there.
+extern "C" uint32_t hs_sound_replay_us(void) { return (uint32_t)(g_fillUs + g_keepUs); }
