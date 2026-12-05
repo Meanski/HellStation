@@ -3196,8 +3196,11 @@ day went on measuring instead of guessing, a console run for each question.
   voice on a kept loop is (`hs_audio_store_put`, `Voice::shot`); the entry's last block
   carries flag 1, which ends and mutes the voice on the hardware; the play position of
   such a voice is the clock's; the store never writes over an entry a voice points at.
-  11 us a replay on the console, 791 replays in 175 ms. The owner was asked to listen on the first
-  run with it and reported nothing wrong then or in the three runs after.
+  11 us a replay on the console, 791 replays in 175 ms. **It was not listened to in those runs** (the owner had the sound
+  off, which this entry first got wrong). The first listen, later the same day: music
+  plays, item drops sometimes, spells and characters make no sound. Replays from the
+  store are the suspect (386 of them in that run) along with the skipped first plays
+  below; not yet looked into.
   It did not change how the game felt.
 - **An unaligned access done in software costs 1.6 us** on the console (2,000 timed at
   boot, `hs_unaligned_selftest`): the fight's few hundred a frame are nothing.
@@ -3248,3 +3251,27 @@ day went on measuring instead of guessing, a console run for each question.
   first to go when the 256 KiB cache needs room). A file `sound-wait` beside the ELF
   keeps the game's way. To do if it is kept: convert a file for the replay store when
   its load completes, so it doesn't wait in the cache for a second play.
+- **The last run of the day, with that in**: once an area's tiles were in, three
+  windows of 250 frames ran at 51-52 ms a frame with the EE idle 1.1-1.2 s of 13:
+  about 47 ms of work a frame and almost no waiting. The owner: no better, "the
+  gameplay is bad enough", leave sound alone. A fight on the console is now short of
+  CPU first: the frame's work has to come down from 47 ms to under 40 before removing
+  waits shows.
+- **The frame sent to the GS as it lies** (backend/ps2/video.cpp; a file `frame-copy`
+  keeps the old way): the game's 640x480 buffer goes up directly (buffer width 640,
+  300 KiB) instead of a 307 KiB memcpy into the 1024-wide texture and a 512 KiB send,
+  every frame. On the console the fight's three windows after it: 38, 44 and 39 ms of
+  work a frame (47 in the run before; different fights, so that is a direction, not a
+  measurement). The owner: feels the same.
+- **One halt on the console, not explained**: on the way into the game a string table
+  failed its checksum after being read (`strtable.cpp`, Fog halt line 206), in a run
+  that never reached the new frame code. The next boot of the same build was fine. The
+  first read known to come back wrong in 17 console runs; nothing else checks reads, so
+  it may not be the first. Suspects: the stick, or the log's writer thread writing to
+  the host while the game reads.
+- **Where the day leaves it** (the owner: "moving a needle, not a truck"): town went
+  from big hitches to small ones; a fight is 38-47 ms of work a frame against a 40 ms
+  budget, plus waits on a 600 KB/s medium for tiles and sprites. No single fix found
+  today is worth more than a few ms. The large levers are a faster medium (SMB or UDPBD
+  over the Ethernet already plugged in, MX4SIO, a laid-out disc: none measured),
+  sprites and walls drawn by the GS (drawing is 23% of the work), and fewer facings.

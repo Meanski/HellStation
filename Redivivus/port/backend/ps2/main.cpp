@@ -386,6 +386,7 @@ static void stick_test(void) {
 extern "C" void hs_ps2_usb_check(const char* dir);
 extern "C" int hs_storm_budget_kept;
 extern "C" int hs_sound_wait;
+extern "C" int hs_frame_copy;
 extern "C" int hs_keep_background_sprite_loads, hs_sync_sprite_loads, hs_read_trace, hs_sprite_async_off, hs_slow_stick_ms;
 extern "C" int hs_gs_renderer, hs_gs_menus;  // video.cpp
 int main(int argc, char** argv) {
@@ -503,6 +504,8 @@ int main(int argc, char** argv) {
         if (fd >= 0) { close(fd); hs_sprite_async_off = 1; hs_log("test: sprites loaded when first drawn, the frame waiting (sprite-wait)"); }
         fd = open("host:storm-budget", O_RDONLY);  // overrides/storm_stream_pace.cpp
         if (fd >= 0) { close(fd); hs_storm_budget_kept = 1; hs_log("test: Storm's read budget kept (storm-budget)"); }
+        fd = open("host:frame-copy", O_RDONLY);  // video.cpp
+        if (fd >= 0) { close(fd); hs_frame_copy = 1; hs_log("test: the frame copied into its texture before the upload (frame-copy)"); }
         fd = open("host:sound-wait", O_RDONLY);  // overrides/sound_spu_cache.cpp
         if (fd >= 0) { close(fd); hs_sound_wait = 1; hs_log("test: a sound's first play waits for its file (sound-wait)"); }
         fd = open("host:stick-test", O_RDONLY);

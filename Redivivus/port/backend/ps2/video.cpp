@@ -106,6 +106,8 @@ void idle_counter_start() {
 uint32_t idle_ms() { return (uint32_t)(g_idleCycles / 294912); }  // the EE's 294.912 MHz
 }  // namespace
 
+extern "C" { int hs_frame_copy; }  // a file frame-copy beside the ELF (main.cpp): the frame copied into the texture, as before
+
 int hs_video_open(int width, int height, const char*) {
     idle_counter_start();
     if (!g_gs) {
@@ -169,24 +171,36 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
         // The software frame on top, its untouched pixels (index 0) transparent: what the
         // GS doesn't draw yet. Not in the GS-drawn menus (everything there is on the GS).
         if (!hs_gs_menus && width <= kTexW && height <= kTexH) {
-            uint8_t* dst = (uint8_t*)g_tex.Mem;
-            for (int y = 0; y < height; y++) std::memcpy(dst + y * kTexW, pixels + (ptrdiff_t)y * pitch, (size_t)width);
+            // The game's own buffer is sent as it lies when it can be (rows packed, a
+            // width the GS takes as a buffer width, 64-byte aligned): 300 KiB a frame.
+            // Copied into the 1024-wide texture first it was a 307 KiB memcpy and a
+            // 512 KiB send, every frame (the console's fight: memcpy 11% of the EE's
+            // work, 2026-12-06).
+            bool direct = pitch == width && width % 64 == 0 && !((uintptr_t)pixels & 63) && !hs_frame_copy;
+            GSTEXTURE view = g_tex;
+            if (direct) {
+                view.Mem = (u32*)(uintptr_t)pixels;
+                view.Width = (u32)width;
+                view.Height = (u32)height;
+            } else {
+                uint8_t* dst = (uint8_t*)g_tex.Mem;
+                for (int y = 0; y < height; y++) std::memcpy(dst + y * kTexW, pixels + (ptrdiff_t)y * pitch, (size_t)width);
+                // Only the frame's own rows: from row 512 down the texture's memory is on loan (hw_lend).
+                if (height <= 512) view.Height = 512;
+            }
             u32* clut = (u32*)g_tex.Clut;
             for (unsigned i = 0; i < 256; i++) {
                 uint32_t c = palette[i];
                 clut[clut_slot(i)] = ((c >> 16) & 0xFF) | (c & 0xFF00) | ((c & 0xFF) << 16) | (i ? 0x80u << 24 : 0);
             }
-            // Only the frame's own rows: from row 512 down the texture's memory is on loan (hw_lend).
-            int whole = g_tex.Height;
-            if (height <= 512) g_tex.Height = 512;
-            gsKit_texture_upload(g_gs, &g_tex);
-            g_tex.Height = whole;
+            gsKit_texture_upload(g_gs, &view);
             g_gs->PrimAlphaEnable = GS_SETTING_ON;
             gsKit_set_primalpha(g_gs, GS_SETREG_ALPHA(0, 1, 0, 1, 0), 0);
-            g_tex.Filter = GS_FILTER_NEAREST;  // linear would blend the transparent colour into edges
-            gsKit_prim_sprite_texture(g_gs, &g_tex, 0, 0, 0, 0, g_gs->Width, g_gs->Height, width, height, 1,
+            view.Filter = GS_FILTER_NEAREST;  // linear would blend the transparent colour into edges
+            gsKit_prim_sprite_texture(g_gs, &view, 0, 0, 0, 0, g_gs->Width, g_gs->Height, width, height, 1,
                                       GS_SETREG_RGBAQ(0x80, 0x80, 0x80, 0x80, 0));
-            g_tex.Filter = GS_FILTER_LINEAR;
+            static bool s_said;
+            if (!s_said) { s_said = true; hs_log("frame upload: %s (%dx%d, pitch %d)", direct ? "the game's buffer as it lies" : "copied into the texture", width, height, pitch); }
             g_hwQuadsBlend = -1;  // the next quad sets its blend again
         }
         gsKit_queue_exec(g_gs);

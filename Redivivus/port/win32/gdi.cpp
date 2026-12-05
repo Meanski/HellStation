@@ -88,7 +88,8 @@ HBITMAP WINAPI CreateDIBSection(HDC, const BITMAPINFO* bmi, UINT usage, void** b
     b->topDown = h.biHeight < 0;
     b->bpp = h.biBitCount;
     b->pitch = ((b->width * b->bpp / 8) + 3) & ~3;
-    b->bits = (uint8_t*)memalign(16, (size_t)b->pitch * b->height);
+    // 64-byte aligned and sized: the PS2 backend sends this buffer to the GS as it lies (video.cpp).
+    b->bits = (uint8_t*)memalign(64, ((size_t)b->pitch * b->height + 63) & ~(size_t)63);
     std::memset(b->bits, 0, (size_t)b->pitch * b->height);
     if (b->bpp == 8 && usage == DIB_RGB_COLORS) set_colors(b, 0, h.biClrUsed ? h.biClrUsed : 256, bmi->bmiColors);
     if (bits) *bits = b->bits;
