@@ -74,3 +74,8 @@ reaches the hand-written wrapper, which calls the original.
 `overrides/storm_decompress.cpp` (a reference wrap), which also replaces `SCompDecompress`:
 both time the unpacking done by Storm's I/O thread for the frame report, and with a file
 `bg-ration` beside the ELF ration it by the frame (off by default: no gain on the console).
+
+`GFX_UnlinkCacheEntry` and `GFXHASH_InitHashTable` (GfxHash.cpp) are wrapped by
+`overrides/sprite_async.cpp`: each counts a sprite leaving the cache's hash (by bucket, or
+all of it), so the background loader's look-ahead can skip a request it found there before.
+

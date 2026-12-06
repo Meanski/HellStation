@@ -171,6 +171,10 @@ set(HS_PORT_WRAPS
     # Not a definition: SFile.cpp's calls to PKWARE explode, timed and rationed for the
     # background readers (overrides/storm_decompress.cpp).
     "Storm|3rdparty/Storm/Source/SFile.cpp|_ZN5Storm9_3rdparty6PKWARE7explode7explodeEPFjPvPjS3_EPFvS3_S4_S3_EP11TDcmpStructS3_"
+    # A sprite leaving the cache's hash, noted so a request found there once needn't be
+    # looked up again by the background loader's look-ahead (overrides/sprite_async.cpp).
+    "D2CMP|Source/D2CMP/SRC/GfxHash.cpp|_ZN5D2CMP3SRC7GfxHash20GFX_UnlinkCacheEntryEP17D2PoolManagerStrcPvP18D2GfxHashEntryStrc"
+    "D2CMP|Source/D2CMP/SRC/GfxHash.cpp|_ZN5D2CMP3SRC7GfxHash21GFXHASH_InitHashTableEPv"
     # Not a definition: Codec.cpp's calls to memset (overrides/dcc_clear.cpp).
     "D2CMP|Source/D2CMP/SRC/Codec.cpp|memset"
     # No sprite preloading on a small-RAM target (overrides/sprite_precache_off.cpp).

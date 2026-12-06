@@ -163,6 +163,43 @@ extern "C" { int hs_live_input_off; }  // set on a console boot (main.cpp): no o
 extern "C" uint32_t hs_bg_unpack_us(void);  // overrides/storm_decompress.cpp
 extern "C" void hs_bg_stats(uint32_t* sleeps, uint32_t* ms);
 extern "C" uint32_t hs_sound_replay_us(void) __attribute__((weak));  // overrides/sound_spu_cache.cpp
+// A texture sent to GS memory by reference. gsKit_texture_send sends only whole blocks of
+// 32,767 quadwords (512 KiB) that way: anything under that, and the tail of anything
+// over, it copies into a packet it allocates for the call. For the 640x480 frame that
+// was a 300 KiB memalign and copy every frame, and in a fight with the heap in pieces
+// the memalign failed and gsKit stored through the null (the console's freeze of
+// 2026-12-07: failure 1, 307,344 bytes, 2,970 KiB free, largest piece 261). Here the
+// packet is a fixed one of a few tags and the pixels go from where they lie. They must
+// be 16-byte aligned and a whole number of quadwords; false if they are not.
+bool send_by_reference(const void* mem, int width, int height, u32 tbp, u32 psm, u32 tbw) {
+    u32 bytes = gsKit_texture_size_ee(width, height, psm);
+    if (((uintptr_t)mem & 15) || (bytes & 15) || !bytes || bytes > 4u * 0x7FFF * 16) return false;
+    static u64 packet[2 * (6 + 3 * 4 + 3)] __attribute__((aligned(64)));
+    u64* p = packet;
+    *p++ = DMA_TAG(5, 0, DMA_CNT, 0, 0, 0); *p++ = 0;
+    *p++ = GIF_TAG(4, 0, 0, 0, 0, 1); *p++ = GIF_AD;
+    *p++ = GS_SETREG_BITBLTBUF(0, 0, 0, tbp / 256, tbw, psm); *p++ = GS_BITBLTBUF;
+    *p++ = GS_SETREG_TRXPOS(0, 0, 0, 0, 0); *p++ = GS_TRXPOS;
+    *p++ = GS_SETREG_TRXREG(width, height); *p++ = GS_TRXREG;
+    *p++ = GS_SETREG_TRXDIR(0); *p++ = GS_TRXDIR;
+    u32 at = (u32)(uintptr_t)mem, left = bytes / 16;
+    while (left) {
+        u32 n = left > 0x7FFF ? 0x7FFF : left;
+        *p++ = DMA_TAG(1, 0, DMA_CNT, 0, 0, 0); *p++ = 0;
+        *p++ = GIF_TAG(n, 0, 0, 0, 2, 0); *p++ = 0;
+        *p++ = DMA_TAG(n, 0, DMA_REF, 0, at, 0); *p++ = 0;
+        at += n * 16;
+        left -= n;
+    }
+    *p++ = DMA_TAG(2, 0, DMA_END, 0, 0, 0); *p++ = 0;
+    *p++ = GIF_TAG(1, 1, 0, 0, 0, 1); *p++ = GIF_AD;
+    *p++ = 0; *p++ = GS_TEXFLUSH;
+    FlushCache(0);  // the pixels and the packet out of the data cache, as gsKit does
+    dmaKit_send_chain(DMA_CHANNEL_GIF, packet, (u32)(p - packet) / 2);
+    dmaKit_wait_fast();
+    return true;
+}
+
 void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, const uint32_t* palette) {
     if (hs_sound_loops_pump) hs_sound_loops_pump();
     if (hs_sprite_frame_boundary) hs_sprite_frame_boundary();  // background sprite loads' decodes
@@ -196,7 +233,11 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
                 uint32_t c = palette[i];
                 clut[clut_slot(i)] = ((c >> 16) & 0xFF) | (c & 0xFF00) | ((c & 0xFF) << 16) | (i ? 0x80u << 24 : 0);
             }
-            gsKit_texture_upload(g_gs, &view);
+            gsKit_setup_tbw(&view);
+            if (!hs_frame_copy && send_by_reference(view.Mem, view.Width, view.Height, view.Vram, view.PSM, view.TBW))
+                gsKit_texture_send(view.Clut, 16, 16, view.VramClut, view.ClutPSM, 1, GS_CLUT_PALLETE);
+            else
+                gsKit_texture_upload(g_gs, &view);
             g_gs->PrimAlphaEnable = GS_SETTING_ON;
             gsKit_set_primalpha(g_gs, GS_SETREG_ALPHA(0, 1, 0, 1, 0), 0);
             view.Filter = GS_FILTER_NEAREST;  // linear would blend the transparent colour into edges
@@ -487,7 +528,7 @@ int hs_gs_texture_put(const void* key, uint32_t key2, const uint8_t* pixels, int
     g_hwTexCount++;
     g_hwTex[slot] = {key, key2, at, bytes, g_hwFrame, (uint16_t)tw, (uint16_t)th};
     SyncDCache((void*)pixels, (u8*)pixels + tw * th);
-    gsKit_texture_send((u32*)pixels, tw, th, at, GS_PSM_T8, tbw, GS_CLUT_TEXTURE);
+    if (!send_by_reference(pixels, tw, th, at, GS_PSM_T8, tbw)) gsKit_texture_send((u32*)pixels, tw, th, at, GS_PSM_T8, tbw, GS_CLUT_TEXTURE);
     g_hwUploads++;
     return (int)(at >> 8);
 }

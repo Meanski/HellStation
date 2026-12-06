@@ -8,6 +8,13 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-07 (later): a mid-fight freeze was gsKit allocating 300 KiB a frame.**
+`gsKit_texture_send` copies anything under 512 KiB into a packet it mallocs; the frame
+and tile textures now go by reference (`send_by_reference`, video.cpp). Never hand
+gsKit a texture under 32,767 quadwords in a per-frame path. The sprite look-ahead
+skips requests it knows are cached. A 10-monster fight: 35-48 ms of work a frame.
+Open: the tile read-ahead fills the tile cache to 78-98% in fights.
+
 **2026-12-07: the once-a-second stutter on the console was `host:live.txt`.** Read on
 the game's thread every 25 frames, 45-65 ms over ps2link. Off on a console boot
 (`live-input` beside the ELF turns it on). Any `host:` call on the game's thread costs

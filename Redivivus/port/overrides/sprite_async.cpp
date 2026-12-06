@@ -72,6 +72,38 @@ HS_FC void ViewDraw2(D2GameViewStrc* pGameView) {
 }
 }  // namespace D2Client::GAME::View
 
+// A request the look-ahead found in the sprite cache is remembered with the hash bucket
+// its entry sits in; while nothing has left that bucket, the next draw of it skips the
+// look-ahead (which builds the file's name and path and finds its header before it can
+// ask the hash: 5% of a fight's work on the console, on top of the game doing the same
+// again, 2026-12-06). The two ways out of the hash are wrapped (cmake/port.cmake).
+struct D2PoolManagerStrc;
+extern "C" {
+HS_FC void hs_orig_GfxUnlink(D2PoolManagerStrc*, void*, D2GfxHashEntryStrc*)
+    __asm__("hs_orig__ZN5D2CMP3SRC7GfxHash20GFX_UnlinkCacheEntryEP17D2PoolManagerStrcPvP18D2GfxHashEntryStrc");
+HS_FC void hs_orig_GfxHashInit(void*) __asm__("hs_orig__ZN5D2CMP3SRC7GfxHash21GFXHASH_InitHashTableEPv");
+HS_FC void hs_wrap_GfxUnlink(D2PoolManagerStrc*, void*, D2GfxHashEntryStrc*)
+    __asm__("_ZN5D2CMP3SRC7GfxHash20GFX_UnlinkCacheEntryEP17D2PoolManagerStrcPvP18D2GfxHashEntryStrc");
+HS_FC void hs_wrap_GfxHashInit(void*) __asm__("_ZN5D2CMP3SRC7GfxHash21GFXHASH_InitHashTableEPv");
+}
+namespace {
+constexpr uint32_t kBuckets = 4096;
+uint16_t g_bucketGen[kBuckets];
+uint32_t g_hashEpoch = 1;
+}  // namespace
+HS_FC void hs_wrap_GfxUnlink(D2PoolManagerStrc* pMemory, void* pHashTable, D2GfxHashEntryStrc* pEntry) {
+    if (pEntry) {
+        uint32_t key;
+        memcpy(&key, pEntry, sizeof key);  // nHashKey, the entry's bucket
+        g_bucketGen[key % kBuckets]++;
+    }
+    hs_orig_GfxUnlink(pMemory, pHashTable, pEntry);
+}
+HS_FC void hs_wrap_GfxHashInit(void* pHashTable) {
+    g_hashEpoch++;
+    hs_orig_GfxHashInit(pHashTable);
+}
+
 #if defined(_EE)
 extern "C" {
 HS_FC int32_t hs_OpenD2File(char*, D2MPQFileStrc**) __asm__("_ZN3Fog6Source5SFile22ARCHIVE_OpenD2FileWrapEPcPP13D2MPQFileStrc");
@@ -574,6 +606,13 @@ extern "C" uint32_t hs_sprite_async_trim(void) {
 // a finished read (the read wrap in dcc_timing.cpp).
 extern "C" { const uint8_t* hs_sprite_header_feed; uint32_t hs_sprite_header_size, hs_sprite_header_pos; int hs_sprite_header_thread; }
 
+namespace {
+struct Memo { uint32_t k1, k2, epoch; uint16_t bucket, gen; };
+constexpr uint32_t kMemo = 2048;
+Memo g_memo[kMemo];
+uint32_t g_memoHits;
+}  // namespace
+
 // Once a frame, from the drawing thread (hs_sprite_frame_boundary, dcc_timing.cpp).
 extern "C" void hs_sprite_async_frame(void) {
     if (!g_lock) return;
@@ -588,6 +627,10 @@ extern "C" void hs_sprite_async_frame(void) {
             g_dropped++;
         }
         if (j.state == kReady) held++;
+    }
+    if (g_frame % 250 == 0 && g_memoHits) {
+        hs_log("sprite look-ahead: %u requests known to be in the cache, skipped", g_memoHits);
+        g_memoHits = 0;
     }
     if (g_frame % 250 == 0 && (g_deferred || g_queued || g_fed || g_heapShort)) {
         hs_log("sprite loads in the background: %u requests put off (%u frames waited), %u reads (%u KiB, %u ms), %u loads fed "
@@ -613,6 +656,18 @@ extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData) {
         (int)hs_thread_id() != hs_sprite_draw_thread)
         return 0;
     if (!g_lock) start();
+    // Found in the cache before, and nothing has left its bucket since: still there.
+    uint32_t k1 = 2166136261u, k2 = 5381;
+    {
+        const uint8_t* p = (const uint8_t*)pGfxData;
+        for (uint32_t i = 0; i < 0x30; i++) { k1 = (k1 ^ p[i]) * 16777619u; k2 = k2 * 33 + p[i]; }
+        for (uint32_t i = 0x40; i < 0x44; i++) { k1 = (k1 ^ p[i]) * 16777619u; k2 = k2 * 33 + p[i]; }
+    }
+    Memo& memo = g_memo[k1 % kMemo];
+    if (memo.k1 == k1 && memo.k2 == k2 && memo.epoch == g_hashEpoch && memo.gen == g_bucketGen[memo.bucket]) {
+        g_memoHits++;
+        return 0;
+    }
     D2GfxDataStrc g;
     memcpy(&g, pGfxData, sizeof g);  // the look-ahead works on a copy: the game's request is left as it came
     char name[260], path[260];
@@ -648,7 +703,15 @@ extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData) {
     if (!hdr || (hdr->dwCacheFlags & 1) || !(hdr->dwCacheFlags & 2) || !hdr->nDirections || hdr->nDirections > 32) return 0;
     int dirIdx = 0;
     uint32_t step = 0;
-    if (hs_GfxHashFind(hs_D2CMP_gaGfxHashTable, &g, &dirIdx, &step, hdr)) return 0;  // in the sprite cache (or the game's own load of it)
+    if (D2GfxHashEntryStrc* in = hs_GfxHashFind(hs_D2CMP_gaGfxHashTable, &g, &dirIdx, &step, hdr)) {
+        // In the sprite cache (or the game's own load of it): remembered by its bucket.
+        uint32_t key;
+        memcpy(&key, in, sizeof key);
+        memo.k1 = k1; memo.k2 = k2; memo.epoch = g_hashEpoch;
+        memo.bucket = (uint16_t)(key % kBuckets);
+        memo.gen = g_bucketGen[memo.bucket];
+        return 0;
+    }
     if (step != 1) return 0;  // several directions a block (not on a small-RAM target): the game's way
     // The frames SPRITECACHE_LoadCelFileAndCache would read for this request.
     uint32_t first;

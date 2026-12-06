@@ -3369,3 +3369,35 @@ console boot now: frames over 50 ms in a still window went from about 10 in 250 
   text): runs 23 and 24, fight windows 42-55 ms of work a frame, as before: no gain
   shown. Kept (no cost found either).
 
+## 2026-12-07 (later): a freeze mid-fight: gsKit copied every frame into a 300 KiB block
+
+In short: `gsKit_texture_send` sends by reference only whole blocks of 32,767 quadwords;
+anything smaller it copies into a packet it allocates. The 640x480 frame was a 300 KiB
+memalign and copy every frame, and in a fight with the heap in pieces it failed and
+gsKit stored through null. The frame and the tile textures now go by reference from a
+fixed packet. Also: the loader's look-ahead skips requests known to be in the cache.
+
+- **The freeze** (run 25): `heap: failure 1: memalign(300 KiB) ... 2970 KiB free, largest
+  free block 261 KiB`, asked for 307,344 bytes (the frame plus nine quadwords of tags),
+  from `gsKit_texture_send` under `hs_video_present`; then a TLB miss on a store at
+  0x20 in the same function. Read from the disassembly (the image has no gsKit source):
+  the packet is `packets*3 + 9 + remainder` quadwords, the remainder inline. Yesterday's
+  "frame as it lies" (640 wide instead of the 1024x512 texture, which is exactly one
+  block) is what put the whole frame in the remainder.
+- **The fix** (`backend/ps2/video.cpp`, `send_by_reference`): a fixed packet of BITBLTBUF,
+  TRXPOS, TRXREG, TRXDIR, then an IMAGE tag and a REF tag per block, TEXFLUSH; no
+  allocation, no copy. Used for the frame and for the ground tiles' textures (which fell
+  back to gsKit's copy when unaligned). The 1 KiB palette still goes through gsKit.
+  Checked by eye in PCSX2 (town: ground, sprites, panel right).
+- **The look-ahead's memo** (`overrides/sprite_async.cpp`): a request the look-ahead
+  found in the sprite cache is remembered with its hash bucket; while no entry has left
+  that bucket (`GFX_UnlinkCacheEntry` and `GFXHASH_InitHashTable` wrapped), the next draw
+  of it skips the name, path and header work. 58-78 skipped a frame in the bench and on
+  the console (13,000-18,000 in 250 frames); no halt in the bench's fight route.
+- **Run 26** (no freeze; a fight of about 10 monsters): 35-48 ms of work a frame,
+  frames averaging 43-56 ms, 22-83 frames over 50 ms in 250. Runs 22-24 were 42-55 ms of
+  work and 53-69 ms frames, with other fights, so the gain is likely but not proven.
+- **Open**: the tile cache sat at 78-98% in these fights (52-74% walking): the tile
+  read-ahead takes heap a fight wants. The palette upload can still fail the same way
+  as the frame did if a 1.2 KiB request ever finds no room.
+
