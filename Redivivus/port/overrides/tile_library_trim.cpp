@@ -34,6 +34,10 @@ namespace Tilecmp { void __stdcall TILECMP_FreeTileCache(D2TileLibraryHeaderStrc
 namespace FindTiles { void __fastcall FINDTILE_FreeHashTable(D2TileLibraryHashStrc* pHashTable); }
 }  // namespace D2CMP::SRC
 
+extern "C" void hs_tile_libraries_report(void);
+extern "C" int hs_tile_prefetch_room(D2RoomExStrc*);
+extern "C" void hs_tile_prefetch_forget(void);
+
 namespace {
 constexpr int kSlots = 32;          // pRoomEx->apTiles[32]
 constexpr size_t kSlotsAt = 0x68;   // its offset (Source/D2Common/D2RoomExStrc.h)
@@ -41,6 +45,7 @@ constexpr size_t kSlotsAt = 0x68;   // its offset (Source/D2Common/D2RoomExStrc.
 // The rooms whose slots are filled: an open-addressed set of pointers.
 constexpr unsigned kCap = 8192;     // a power of two; an act's server and client rooms are hundreds
 D2RoomExStrc* g_rooms[kCap];
+uint8_t g_scanned[kCap];             // its tiles were handed to the prefetch (tile_prefetch.cpp)
 D2RoomExStrc* const kGone = (D2RoomExStrc*)1;
 unsigned g_count, g_dropped;
 
@@ -50,9 +55,9 @@ void add(D2RoomExStrc* p) {
     for (unsigned i = slot_of(p), n = 0; n < kCap; i = (i + 1) & (kCap - 1), n++) {
         if (g_rooms[i] == p) return;
         if (g_rooms[i] == kGone) { if (spare < 0) spare = (int)i; continue; }
-        if (!g_rooms[i]) { g_rooms[spare < 0 ? i : (unsigned)spare] = p; g_count++; return; }
+        if (!g_rooms[i]) { unsigned at = spare < 0 ? i : (unsigned)spare; g_rooms[at] = p; g_scanned[at] = 0; g_count++; return; }
     }
-    if (spare >= 0) { g_rooms[spare] = p; g_count++; return; }
+    if (spare >= 0) { g_rooms[spare] = p; g_scanned[spare] = 0; g_count++; return; }
     // Full: nothing can be judged unused any more.
     if (!g_dropped++) hs_log("tile libraries: over %u rooms hold tiles; no library is freed from here on", kCap);
 }
@@ -88,6 +93,7 @@ namespace D2Common::Drlg {
 void __fastcall DRLGROOMEX_InitTileData(D2RoomExStrc* pRoomEx) {
     add(pRoomEx);
     hs_orig_InitTileData(pRoomEx);
+    hs_tile_libraries_report();
 }
 namespace DrlgRoom {
 void __fastcall DRLGROOMEX_FreeDrlgRoomEx(D2RoomExStrc* pRoomEx) {
@@ -102,6 +108,7 @@ extern "C" unsigned hs_tile_libraries_trim(int bFree) {
     using namespace D2CMP::SRC;
     unsigned all = 0, unused = 0;
     if (g_dropped) return 0;
+    if (bFree) hs_tile_prefetch_forget();  // nothing queued may point into a library that goes
     D2TileProjectStrc** link = &TileProjects::gpTileProjectListHead;
     while (D2TileProjectStrc* p = *link) {
         all++;
@@ -116,4 +123,52 @@ extern "C" unsigned hs_tile_libraries_trim(int bFree) {
     if (unused)
         hs_log("tile libraries: %u loaded, %u used by no room%s (%u rooms hold tiles)", all, unused, bFree ? ", freed" : "", g_count);
     return unused;
+}
+
+// What the loaded tile libraries hold and how much of it is in the tile cache: for
+// sizing a preload at the loading screen (logged at most every 10 s, from a room's
+// tiling). A tile record is 0x60 bytes, packed (Source/D2Common/D2TileLibraryEntryStrc.h:
+// +0x4C its pixel block's size, +0x50 its subtile count, +0x5C its cache node).
+extern "C" void hs_tile_libraries_report(void) {
+    using namespace D2CMP::SRC;
+    static uint32_t s_last;
+    uint32_t now = hs_ticks_ms();
+    if (now - s_last < 10000) return;
+    s_last = now;
+    uint32_t libs = 0, tiles = 0, bytes = 0, inTiles = 0, inBytes = 0;
+    for (D2TileProjectStrc* p = TileProjects::gpTileProjectListHead; p; p = p->pNext) {
+        D2TileLibraryHeaderStrc* h = p->pTileLibrary;
+        if (!h) continue;
+        libs++;
+        uint32_t lt = 0, lb = 0, li = 0;
+        for (int i = 0; i < h->nTiles; i++) {
+            const char* e = (const char*)h->pTiles + (size_t)i * 0x60;
+            int32_t size, sub;
+            void* node;
+            memcpy(&size, e + 0x4C, 4);
+            memcpy(&sub, e + 0x50, 4);
+            memcpy(&node, e + 0x5C, sizeof node);
+            if (!sub) continue;
+            lt++; lb += (uint32_t)size;
+            if (node) { inTiles++; inBytes += (uint32_t)size; li += (uint32_t)size; }
+        }
+        tiles += lt; bytes += lb;
+        const char* name = strrchr(p->szFilename, '\\');
+        hs_log("  tile library %s: %u tiles, %u KiB of pixels, %u KiB in the cache", name ? name + 1 : p->szFilename, (unsigned)lt,
+               (unsigned)(lb >> 10), (unsigned)(li >> 10));
+    }
+    hs_log("tile libraries: %u loaded, %u tiles, %u KiB of pixels in all; %u tiles (%u KiB) in the cache", (unsigned)libs,
+           (unsigned)tiles, (unsigned)(bytes >> 10), (unsigned)inTiles, (unsigned)(inBytes >> 10));
+}
+
+// The rooms that hold tile libraries and haven't been handed to the prefetch yet
+// (tile_prefetch.cpp, a few times a second from the drawing thread). A room's tile
+// arrays are built when it is made ready to draw, some time after its libraries are
+// loaded: a room is marked once the prefetch has seen its arrays.
+extern "C" void hs_tile_rooms_scan(void) {
+    for (unsigned i = 0; i < kCap; i++) {
+        D2RoomExStrc* r = g_rooms[i];
+        if (!r || r == kGone || g_scanned[i]) continue;
+        if (hs_tile_prefetch_room(r)) g_scanned[i] = 1;
+    }
 }

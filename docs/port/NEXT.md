@@ -8,6 +8,18 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-06 (later): ground tiles are read ahead of the player.** The owner's
+direction: big changes, loading screens may grow, nothing cut from the game (fewer
+facings is dropped; reading over the network doesn't count). First slice
+(`overrides/tile_prefetch.cpp`; a file `tile-wait` turns it off): a room's tiles are
+read by a thread when the player is within 6 tiles, the arrival rooms' before the first
+frame. Console: tile reads while walking under 1 s where they were 8.5 s in 26; loading
+screens 2-4 s longer; the owner: "genuine improvement. Still not perfect." Next in the
+same direction: a monster's sprites and sounds read when it is spawned, not when it is
+first drawn; the loading screen's own tile reads given to the reader; then data repacked
+at build time for a disc. Still open: the fight's 40 ms of work, sound effects mostly
+silent on the console (parked by the owner).
+
 **2026-12-06: town's big hitches were the log; a fight is 40 ms of work plus 30 of waiting.**
 Eight console runs, a measurement each (PORTING_LOG, 2026-12-06). The host log was
 written a line at a time on the game's thread: it is written by its own thread now and

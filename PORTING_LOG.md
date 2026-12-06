@@ -3275,3 +3275,40 @@ day went on measuring instead of guessing, a console run for each question.
   today is worth more than a few ms. The large levers are a faster medium (SMB or UDPBD
   over the Ethernet already plugged in, MX4SIO, a laid-out disc: none measured),
   sprites and walls drawn by the GS (drawing is 23% of the work), and fewer facings.
+
+## 2026-12-06 (later): ground tiles read ahead of the player
+
+In short: a room's tiles are read by a background thread when the player comes within
+6 tiles of it, and the arrival rooms' tiles before the first frame after a load. On the
+console the main thread's tile reads while walking went from 8.5 s in 26 to under 1 s;
+the owner: "genuine improvement. Still not perfect."
+
+- **Why**: the game reads a tile's pixels at its first draw (`SPRITECACHE_AllocEntry`:
+  open, seek, read, close; 47 ms each from the stick), so walking onto new ground was a
+  hitch a tile.
+- **What** (`overrides/tile_prefetch.cpp`): the rooms kept by `tile_library_trim.cpp` are
+  scanned once their tile arrays exist (`InitTileData` is too early: it only loads
+  libraries). For a room within 6 tiles of the player, each wall, floor and roof tile not
+  in the cache is queued. A thread above the main one reads them in file order, holding
+  at most 192 KiB unplaced. The drawing thread puts up to 8 a frame into the game's own
+  tile cache by calling `SPRITECACHE_AllocEntry` with the read answered from memory
+  (`hs_file_feed`), after checking the tile's library is still loaded. After a load gap
+  it waits up to 8 s for the queue to empty before the first frame. A file `tile-wait`
+  beside the ELF turns it all off.
+- **The range matters**: every tiled room filled the 2 MB tile cache to 99% and pushed
+  out what was on screen; 14 tiles still too much; at 6 the cache sits at 52-74%.
+- **Bench** (PCSX2, `slow-stick`, same route): long frames in play 59 (14.4 s) to 29
+  (6.9 s); main-thread `.dt1` reads in play about 9.8 s to 2.8 s; loading freezes 34 s
+  to 44 s in all.
+- **Console** (run 18, the game load, a waypoint, a walk): 197 tiles (1.4 MB) placed in
+  3.7 s at the first loading screen and 108 in 2.3 s at the waypoint; 8 of 381 queued
+  tiles were drawn before they came. Main-thread `.dt1` reads in the six play windows:
+  788 ms (9 reads of ~20 KiB each), 34 ms, and none in the other four. The two windows
+  holding a load still have 124 and 76 `.dt1` reads on the main thread (2.4 s each):
+  those are inside the loading screen, where the reader could take them too.
+- **What is left in that log**: 117 frames of 80 ms and up in about 2,500. Outside the
+  loads they are 80-300 ms and mostly not reads: "the rest" 50-110 ms with the EE idle
+  for half of it, and waits of 40-540 ms on sprites arriving. Sprite headers (`.dcc`,
+  `.dc6`), `.cof` and `.ds1` are the main thread's remaining reads in play.
+- The Linux build (`build-linux-nodbg`) links with these changes.
+

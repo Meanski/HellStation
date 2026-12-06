@@ -149,7 +149,8 @@ unsigned g_l2Hits, g_l2Misses, g_l2Checked, g_l2Differ;
 uint64_t g_l2HitTicks, g_l2HitBytes, g_l2StoreTicks;
 }  // namespace
 
-extern "C" { extern volatile int hs_sprite_main_thread, hs_sprite_main_depth; }  // sprite_frame_check.cpp
+extern "C" { extern volatile int hs_sprite_main_thread, hs_sprite_main_depth; }
+extern "C" void hs_tile_prefetch_frame(void);  // sprite_frame_check.cpp
 // overrides/sprite_async.cpp: bytes read in the background for a sprite load the game is
 // now making, and for a sprite file's header.
 extern "C" {
@@ -238,6 +239,7 @@ extern "C" void hs_sprite_frame_boundary(void) {
     }
     hs_sprite_decodes_run();
     hs_sprite_async_frame();
+    hs_tile_prefetch_frame();  // tile_prefetch.cpp: tiles read ahead go into the tile cache
     static unsigned s_frames;
     if (++s_frames % 1000 == 0 && (g_jobsRun || g_jobsDirect))
         hs_log("sprite loads: %u decodes handed to the drawing thread, %u run where they finished", g_jobsRun, g_jobsDirect);
@@ -523,6 +525,11 @@ HS_CODEC_CC D2AsyncData_Line0x128* STRUCT_AllocAsyncData_Line0x128(D2PoolManager
 }  // namespace Fog::Src::AsyncData
 
 void hs_main_read_note(D2MPQFileStrc* file, uint32_t bytes, uint32_t ms);
+// The calling thread's next read of exactly `size` bytes is answered from `buf` (tile_prefetch.cpp); null takes it back.
+extern "C" void hs_file_feed(const void* buf, uint32_t size) {
+    if (buf) g_feed = {(const uint8_t*)buf, size, (int)hs_thread_id()};
+    else if (g_feed.thread == (int)hs_thread_id()) g_feed.buf = nullptr;
+}
 namespace Fog::Source::SFile {
 HS_CODEC_CC int ERRORMANAGER_FReadFile(D2MPQFileStrc* pFileHandle, void* pOutputBuffer, uint32_t nBytesToRead,
                                        uint32_t* pBytesRead, _OVERLAPPED* lpOverlapped, D2StormAsyncCompletionStrc* pCompletion,
