@@ -278,6 +278,16 @@ function(hs_port_link target)
         foreach(src Source/D2gfx/D2GFX.cpp Source/D2Client/GAME/View.cpp Source/D2Client/GAME/Draw.cpp)
             set_property(SOURCE "${D2_ROOT}/${src}" APPEND PROPERTY COMPILE_OPTIONS -O2)
         endforeach()
+        # The port's own code in a frame's path: 15-20% of a fight's work on the console
+        # (the loader's bookkeeping, the controller overlay's glyphs a pixel a call,
+        # locks, the exact-size allocator, the GS path). Hand-written: nothing patches
+        # these by symbol, so they get -O2 and inlining.
+        foreach(src overrides/controller_overlay.cpp overrides/sprite_async.cpp overrides/dcc_timing.cpp
+                    overrides/dc6_frames.cpp overrides/fog_exact_alloc.cpp overrides/renderer_ps2.cpp
+                    overrides/storm_decompress.cpp backend/ps2/video.cpp backend/ps2/memory.cpp
+                    backend/ps2/memcpy.cpp backend/posix/threads.cpp win32/sync.cpp)
+            set_property(SOURCE "${HS_PORT_DIR}/${src}" APPEND PROPERTY COMPILE_OPTIONS -O2 -finline -finline-small-functions)
+        endforeach()
         # The SPU2 ADPCM encoder: every sample the game plays goes through it
         # (15% of the EE in a fight). Nothing patches it.
         set_property(SOURCE "${HS_PORT_DIR}/backend/ps2/audio.cpp" APPEND PROPERTY

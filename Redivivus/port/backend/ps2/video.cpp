@@ -159,6 +159,7 @@ extern "C" void hs_sound_loops_pump(void) __attribute__((weak));  // overrides/s
 extern "C" void hs_sprite_frame_boundary(void) __attribute__((weak));  // overrides/dcc_timing.cpp
 extern "C" void hs_dcc_totals(uint32_t* decodes, uint32_t* decodeUs, uint32_t* cacheUs) __attribute__((weak));  // overrides/dcc_timing.cpp
 extern "C" uint32_t hs_audio_main_append_us(void);  // audio.cpp
+extern "C" { int hs_live_input_off; }  // set on a console boot (main.cpp): no once-a-second read of host:live.txt
 extern "C" uint32_t hs_bg_unpack_us(void);  // overrides/storm_decompress.cpp
 extern "C" void hs_bg_stats(uint32_t* sleeps, uint32_t* ms);
 extern "C" uint32_t hs_sound_replay_us(void) __attribute__((weak));  // overrides/sound_spu_cache.cpp
@@ -317,7 +318,7 @@ int hs_input_poll(hs_event* ev) {
     }
     // Live input from the host, about once a second (tools/port/live.sh).
     static uint32_t livePolled = ~0u;
-    if (g_frameNo / 25 != livePolled) {
+    if (!hs_live_input_off && g_frameNo / 25 != livePolled) {
         livePolled = g_frameNo / 25;
         g_script.poll_live("host:live.txt", g_frameNo);
     }

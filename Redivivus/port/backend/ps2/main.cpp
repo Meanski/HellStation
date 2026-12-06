@@ -389,6 +389,7 @@ extern "C" int hs_sound_wait;
 extern "C" int hs_frame_copy;
 extern "C" int hs_tile_prefetch_off;
 extern "C" int hs_bg_ration;
+extern "C" int hs_live_input_off;  // video.cpp
 extern "C" int hs_keep_background_sprite_loads, hs_sync_sprite_loads, hs_read_trace, hs_sprite_async_off, hs_slow_stick_ms;
 extern "C" int hs_gs_renderer, hs_gs_menus;  // video.cpp
 int main(int argc, char** argv) {
@@ -436,6 +437,16 @@ int main(int argc, char** argv) {
             g_usbDir[n > 0 ? n : 0] = 0;
             for (char* c = g_usbDir; *c; c++) if (*c == '\n' || *c == '\r') *c = 0;
         }
+    }
+    // Live input (tools/port/live.sh) is a file on the host read once a second on the
+    // game's thread: nothing in PCSX2, 45-65 ms over ps2link, so the console had a frame
+    // of 84-111 ms every second standing still in town (the "small stutters" of
+    // 2026-12-06). Not read on a console boot (data from the stick) unless a file
+    // live-input is beside the ELF.
+    if (g_usbDir[0]) {
+        int fd = open("host:live-input", O_RDONLY);
+        if (fd >= 0) close(fd);
+        else hs_live_input_off = 1;
     }
     if (g_usbDir[0]) {
         boot_trace("starting USB: %s", g_usbDir);

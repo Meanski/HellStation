@@ -3350,3 +3350,22 @@ background unpacking did not help and is off; the hot drawing files are built -O
 - **Next**: the loader's bookkeeping, the glow, printf in the frame path; then sprites
   and walls on the GS.
 
+## 2026-12-07: the once-a-second stutter was the live-input file
+
+In short: the game's thread opened and read `host:live.txt` once a second
+(`tools/port/live.sh`'s channel). Nothing in PCSX2; 45-65 ms over ps2link. Not read on a
+console boot now: frames over 50 ms in a still window went from about 10 in 250 to 0-5.
+
+- **Found** standing still in town (run 23): a frame of 84-111 ms at every multiple of
+  25 frames, the EE idle for 47-64 ms of it, no read, wait, lock or IOP call recorded
+  (a plain `fopen` on `host:`). These were the "single mostly-idle frames of 83-140 ms,
+  cause not found" of 2026-12-06, and they fell in walks and fights as well.
+- **Fix** (`backend/ps2/main.cpp`, `video.cpp`): a boot with its data on the stick
+  (`usb-data`) doesn't poll; a file `live-input` beside the ELF turns it back on.
+- **Run 24**: the menu's worst frame 45 ms with none over 50 in each 250 (was 1-6 over,
+  worst 100+); town standing 40.0 ms, worst 65, 5 over 50; of 97 long frames in play 7
+  fall on multiples of 25 (chance).
+- **-O2 and inlining for the port's own frame-path files** (`cmake/port.cmake`; 20 KiB of
+  text): runs 23 and 24, fight windows 42-55 ms of work a frame, as before: no gain
+  shown. Kept (no cost found either).
+

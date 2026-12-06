@@ -8,6 +8,11 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-07: the once-a-second stutter on the console was `host:live.txt`.** Read on
+the game's thread every 25 frames, 45-65 ms over ps2link. Off on a console boot
+(`live-input` beside the ELF turns it on). Any `host:` call on the game's thread costs
+that much on the console and nothing in PCSX2: look for others before blaming the game.
+
 **2026-12-06 (night): a big fight is 50-64 ms of work a frame, spread thin.** Profiled
 on the console (PORTING_LOG, same date): no function over 4%; software drawing 21%,
 libc and kernel 15%, memcpy 7%, the port's own loader bookkeeping 5%, the target glow
