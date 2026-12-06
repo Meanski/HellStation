@@ -8,6 +8,14 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-07 (evening): fight-start lock-ups were overlays loaded to count frames.**
+`GFXUTIL_GetOverlayFrameDelay` is wrapped (`overrides/overlay_frames.cpp`): the count is
+remembered per overlay. A backtrace on the main thread's reads by file name
+(`hs_main_read_note`) is how to find the next ones: item-drop pictures
+(`items\flp*.dc6`), some player layers, `.ds1` presets. After staging a build, check a
+string of the change is in the ELF (two console runs went to a build that had not
+compiled). Fights: 41-49 ms of work a frame.
+
 **2026-12-07 (later): a mid-fight freeze was gsKit allocating 300 KiB a frame.**
 `gsKit_texture_send` copies anything under 512 KiB into a packet it mallocs; the frame
 and tile textures now go by reference (`send_by_reference`, video.cpp). Never hand

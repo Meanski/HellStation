@@ -34,6 +34,7 @@
 // A file sprite-wait beside the ELF turns all this off.
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 
 #include "Redivivus/port/platform.h"
@@ -613,6 +614,19 @@ Memo g_memo[kMemo];
 uint32_t g_memoHits;
 }  // namespace
 
+namespace {
+// Why a request not in the cache went on to the game's own load (which reads the stick
+// on this thread unless the bytes are in): counted by exit, with the last name at each.
+uint32_t g_why[9];
+char g_whyName[9][40];
+int why(int i, const char* name) {
+    g_why[i]++;
+    size_t n = strlen(name);
+    snprintf(g_whyName[i], sizeof g_whyName[i], "%s", n > 38 ? name + n - 38 : name);
+    return 0;
+}
+}  // namespace
+
 // Once a frame, from the drawing thread (hs_sprite_frame_boundary, dcc_timing.cpp).
 extern "C" void hs_sprite_async_frame(void) {
     if (!g_lock) return;
@@ -627,6 +641,12 @@ extern "C" void hs_sprite_async_frame(void) {
             g_dropped++;
         }
         if (j.state == kReady) held++;
+    }
+    if (g_frame % 250 == 0) {
+        static const char* const kWhy[9] = {"no name", "not a DCC", "header can't be read here", "header bytes gone", "header odd",
+                                            "several facings a block", "facing out of range", "facing too big", "bytes in"};
+        for (int i = 0; i < 9; i++)
+            if (g_why[i]) { hs_log("sprite look-ahead: %u not put off, %s (last %s)", g_why[i], kWhy[i], g_whyName[i]); g_why[i] = 0; }
     }
     if (g_frame % 250 == 0 && g_memoHits) {
         hs_log("sprite look-ahead: %u requests known to be in the cache, skipped", g_memoHits);
@@ -672,18 +692,18 @@ extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData) {
     memcpy(&g, pGfxData, sizeof g);  // the look-ahead works on a copy: the game's request is left as it came
     char name[260], path[260];
     name[0] = path[0] = 0;
-    if (!hs_D2CMP_SPRITECACHE_FindOrLoad(name, &g) || !name[0]) return 0;
-    if (!hs_D2CMP_SPRITECACHE_LoadDC6(name, &g, path) || !(g.dwRenderFlags & 1)) return 0;  // not a DCC
+    if (!hs_D2CMP_SPRITECACHE_FindOrLoad(name, &g) || !name[0]) return why(0, name);
+    if (!hs_D2CMP_SPRITECACHE_LoadDC6(name, &g, path) || !(g.dwRenderFlags & 1)) return why(1, name);  // not a DCC
     bool fedHeader = false;
     if (!hs_CelDataFind((D2CelDataHashTableStrc*)gaCelDataHashTable, name)) {
         // The file's header isn't known yet: the file is read in the background (whole,
         // unless it is big), then the game's header loader is handed its first bytes.
         int r = want(path, true, 0, kHeaderBytes);
         if (r == 0) { g_deferred++; return 1; }
-        if (r < 0) return 0;
+        if (r < 0) return why(2, name);
         uint32_t got = 0;
         const uint8_t* bytes = hs_sprite_async_take(path, 0, kHeaderBytes, &got);
-        if (!bytes) return 0;
+        if (!bytes) return why(3, name);
         hs_sprite_header_feed = bytes;
         hs_sprite_header_size = got;
         hs_sprite_header_pos = 0;
@@ -700,7 +720,7 @@ extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData) {
         hs_sprite_async_release(bytes);
         g_fedHeaders++;
     }
-    if (!hdr || (hdr->dwCacheFlags & 1) || !(hdr->dwCacheFlags & 2) || !hdr->nDirections || hdr->nDirections > 32) return 0;
+    if (!hdr || (hdr->dwCacheFlags & 1) || !(hdr->dwCacheFlags & 2) || !hdr->nDirections || hdr->nDirections > 32) return why(4, name);
     int dirIdx = 0;
     uint32_t step = 0;
     if (D2GfxHashEntryStrc* in = hs_GfxHashFind(hs_D2CMP_gaGfxHashTable, &g, &dirIdx, &step, hdr)) {
@@ -712,7 +732,7 @@ extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData) {
         memo.gen = g_bucketGen[memo.bucket];
         return 0;
     }
-    if (step != 1) return 0;  // several directions a block (not on a small-RAM target): the game's way
+    if (step != 1) return why(5, name);  // several directions a block (not on a small-RAM target): the game's way
     // The frames SPRITECACHE_LoadCelFileAndCache would read for this request.
     uint32_t first;
     eD2UnitType type = g.eUnitType;
@@ -725,13 +745,13 @@ extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData) {
     } else {
         first = (uint32_t)dirIdx;
     }
-    if (first >= hdr->nDirections) return 0;
+    if (first >= hdr->nDirections) return why(6, name);
     uint32_t at = hdr->adwDirectionOffsets[first], size = hdr->adwDirectionOffsets[first + 1] - at;
     uint32_t fileSize = hdr->adwDirectionOffsets[hdr->nDirections];
-    if (!size || size > (192u << 10) || at + size > fileSize) return 0;
+    if (!size || size > (192u << 10) || at + size > fileSize) return why(7, name);
     int r = want(path, fileSize <= (g_iopPool ? kIopWholeMax : kWholeMax), at, size);
     if (r == 0) { g_deferred++; return 1; }
-    return 0;
+    return why(8, name);  // its bytes are in: the game loads it now from memory
 }
 #else
 extern "C" {

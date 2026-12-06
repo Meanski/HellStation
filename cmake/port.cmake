@@ -175,6 +175,8 @@ set(HS_PORT_WRAPS
     # looked up again by the background loader's look-ahead (overrides/sprite_async.cpp).
     "D2CMP|Source/D2CMP/SRC/GfxHash.cpp|_ZN5D2CMP3SRC7GfxHash20GFX_UnlinkCacheEntryEP17D2PoolManagerStrcPvP18D2GfxHashEntryStrc"
     "D2CMP|Source/D2CMP/SRC/GfxHash.cpp|_ZN5D2CMP3SRC7GfxHash21GFXHASH_InitHashTableEPv"
+    # An overlay's length answered from memory after the first ask (overrides/overlay_frames.cpp).
+    "D2Client|Source/D2Client/Engine/GfxUtil.cpp|_ZN8D2Client6Engine7GfxUtil28GFXUTIL_GetOverlayFrameDelayEP10D2UnitStrcP17D2GfxUnknown_0xa8"
     # Not a definition: Codec.cpp's calls to memset (overrides/dcc_clear.cpp).
     "D2CMP|Source/D2CMP/SRC/Codec.cpp|memset"
     # No sprite preloading on a small-RAM target (overrides/sprite_precache_off.cpp).

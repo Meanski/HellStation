@@ -79,3 +79,7 @@ both time the unpacking done by Storm's I/O thread for the frame report, and wit
 `overrides/sprite_async.cpp`: each counts a sprite leaving the cache's hash (by bucket, or
 all of it), so the background loader's look-ahead can skip a request it found there before.
 
+`GFXUTIL_GetOverlayFrameDelay` (GfxUtil.cpp) is wrapped by `overrides/overlay_frames.cpp`:
+an overlay's length (its sprite's frame count << 8) is kept after the first ask, so
+adding the overlay again doesn't load the sprite on the game's thread.
+

@@ -604,6 +604,21 @@ void hs_main_read_note(D2MPQFileStrc* file, uint32_t bytes, uint32_t ms) {
         k.ms += ms; k.n++; k.bytes += bytes;
         break;
     }
+    {   // Who reads spell effects and item pictures on this thread (a few, with the callers).
+        static int said[2];
+        auto has = [&](const char* word) {
+            size_t n = strlen(word);
+            for (const char* c = name; *c; c++)
+                if (!strncasecmp(c, word, n)) return true;
+            return false;
+        };
+        int kind = has("OVERLAYS") ? 0 : has("\\items\\flp") || has("\\CHARS\\") ? 1 : -1;
+        if (kind >= 0 && said[kind] < 4 && ms >= 20) {
+            said[kind]++;
+            hs_log("main thread read: %u bytes of %s, %u ms; callers:", (unsigned)bytes, name, (unsigned)ms);
+            hs_backtrace("main thread read");
+        }
+    }
     SlowRead* least = &g_slowReads[0];
     for (SlowRead& sr : g_slowReads)
         if (sr.ms < least->ms) least = &sr;

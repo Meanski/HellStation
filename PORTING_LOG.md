@@ -3401,3 +3401,34 @@ fixed packet. Also: the loader's look-ahead skips requests known to be in the ca
   read-ahead takes heap a fight wants. The palette upload can still fail the same way
   as the frame did if a 1.2 KiB request ever finds no room.
 
+## 2026-12-07 (evening): the lock-ups at the start of a fight were overlays loaded to count their frames
+
+In short: putting a spell effect or aura on a unit loads its whole sprite on the game's
+thread to learn its frame count (100-450 ms from the stick, again after every
+eviction). The count is remembered per overlay id now: slow overlay reads on the
+game's thread went from 8 in 8 report windows to 0 in 8.
+
+- **Found** by a backtrace on the main thread's reads of `OVERLAYS\*.dcc`
+  (`hs_main_read_note`, dcc_timing.cpp): `GFX_AddOverlayToUnit` ->
+  `GFXUTIL_GetOverlayFrameDelay` -> `SPRITECACHE_GetOrLoadSprite`, outside the world
+  draw, so the background loader's look-ahead (which only acts inside it) let it by.
+  The look-ahead's exits were counted first (`sprite look-ahead: N not put off, why`):
+  the only one taken was "bytes in". The owner's report: the first few seconds of a
+  fight lock up, then it eases.
+- **Fix** (`overrides/overlay_frames.cpp`, a wrap): the first answer for an overlay id is
+  kept; later asks return it without touching the sprite, and the draw's own request
+  goes through the background loader. The first use of each overlay in a session still
+  loads the old way (HolyFreeze: 30 ms header, 88 ms body, once).
+- **Run 29**: no overlay among the main thread's slowest reads; its `.dcc` reads in the
+  four fight windows 0, 0, 417 ms (7), 0 (run 26: 392-726 ms in each). Fight windows
+  41-49 ms of work a frame, frames averaging 48-56 ms.
+- **Still read on the game's thread in a fight**: item-drop pictures (`items\flp*.dc6`,
+  3-9 a window at 40-150 ms), some of the player's own layers (`CHARS\SO\TR\*.dcc`,
+  150-170 ms), `.ds1` presets when new rooms are made (50-200 ms). The trace now
+  watches the first two.
+- Two runs were wasted by a build that failed to compile and was staged anyway (the
+  build's result was not looked at): the staging step now checks a string of the
+  change is in the ELF.
+- The owner also reports monsters and spells half appearing: units drawn while their
+  layers are still arriving, since sprites load in the background (2026-12-04).
+
