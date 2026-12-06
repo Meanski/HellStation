@@ -8,6 +8,14 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-06 (night): a big fight is 50-64 ms of work a frame, spread thin.** Profiled
+on the console (PORTING_LOG, same date): no function over 4%; software drawing 21%,
+libc and kernel 15%, memcpy 7%, the port's own loader bookkeeping 5%, the target glow
+3%. Rationing background unpacking did nothing (off; `bg-ration`). The hot drawing
+files are -O2. The profiler's `prof.bin` now keeps every report. The PCSX2 bench's long
+frame count varies 21 to 55 run to run for one build. Next: the loader's bookkeeping,
+the glow, printf in the frame path, then sprites and walls on the GS.
+
 **2026-12-06 (later): ground tiles are read ahead of the player.** The owner's
 direction: big changes, loading screens may grow, nothing cut from the game (fewer
 facings is dropped; reading over the network doesn't count). First slice

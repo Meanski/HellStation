@@ -69,7 +69,12 @@ extern "C" void hs_SFileSetAsyncBudget(uint32_t) __asm__("_ZN5Storm6Source5SFile
 extern "C" int hs_storm_budget_kept;  // a file storm-budget beside the ELF (backend/ps2/main.cpp): the game's 256 KiB/s
 int hs_storm_budget_kept __attribute__((weak));
 
+extern "C" void hs_bg_thread_mark(void);  // storm_decompress.cpp: the I/O thread's unpacking is rationed by the frame
 extern "C" DWORD WINAPI hs_orig_WaitForSingleObject(HANDLE h, DWORD timeout) {
+    if (timeout != INFINITE && h == hs_Storm_ioEvent) {
+        static bool s_marked;
+        if (!s_marked) { s_marked = true; hs_bg_thread_mark(); }
+    }
     if (timeout != INFINITE && h == hs_Storm_ioEvent && !hs_storm_budget_kept && small_ram()) {
         static bool s_said;
         if (!s_said) { s_said = true; hs_log("storm: no read budget (the game's: 256 KiB/s, 62 ms between queued reads)"); }

@@ -69,3 +69,8 @@ reaches the hand-written wrapper, which calls the original.
 
 `D2GFX_Initialize`'s reference to the GDI renderer's table is renamed to `hs_renderer_table` (`overrides/renderer_ps2.cpp`), the port's copy of it: the base of the PS2's hardware renderer, whose entries replace the software ones stage by stage (PORTING_LOG, 2026-12-02). `CLIENT_TeleportUnitToPosition` is wrapped to empty the caches on a long warp (`act_change_flush.cpp`).
 
+
+`SFile.cpp`'s calls to PKWARE `explode` go to `hs_orig_…explode…` in
+`overrides/storm_decompress.cpp` (a reference wrap), which also replaces `SCompDecompress`:
+both time the unpacking done by Storm's I/O thread for the frame report, and with a file
+`bg-ration` beside the ELF ration it by the frame (off by default: no gain on the console).

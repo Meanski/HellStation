@@ -159,6 +159,8 @@ extern "C" void hs_sound_loops_pump(void) __attribute__((weak));  // overrides/s
 extern "C" void hs_sprite_frame_boundary(void) __attribute__((weak));  // overrides/dcc_timing.cpp
 extern "C" void hs_dcc_totals(uint32_t* decodes, uint32_t* decodeUs, uint32_t* cacheUs) __attribute__((weak));  // overrides/dcc_timing.cpp
 extern "C" uint32_t hs_audio_main_append_us(void);  // audio.cpp
+extern "C" uint32_t hs_bg_unpack_us(void);  // overrides/storm_decompress.cpp
+extern "C" void hs_bg_stats(uint32_t* sleeps, uint32_t* ms);
 extern "C" uint32_t hs_sound_replay_us(void) __attribute__((weak));  // overrides/sound_spu_cache.cpp
 void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, const uint32_t* palette) {
     if (hs_sound_loops_pump) hs_sound_loops_pump();
@@ -242,7 +244,7 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
     // thread's waits on other threads and its own file reads, sound it converted
     // itself. What is left over is the game's own work and drawing.
     {
-        static uint32_t pDec, pDecUs, pCacheUs, pAudioUs, pHeldUs, pIdle, hitches;
+        static uint32_t pDec, pDecUs, pCacheUs, pAudioUs, pHeldUs, pIdle, pBgUs, hitches;
         static hs_block_stats pb;
         static uint32_t pFrame;
         uint32_t dec = 0, decUs = 0, cacheUs = 0, audioUs = hs_audio_main_append_us() + (hs_sound_replay_us ? hs_sound_replay_us() : 0);
@@ -256,12 +258,13 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
                      a = (audioUs - pAudioUs) / 1000, known = d + c + w + r + a;
             // Held at locks, critical sections and IOP calls: overlaps the figures before it
             // (a decode or a sound write is partly an IOP call), so it isn't taken off the rest.
-            hs_log("long frame %u: %u ms: %u decodes %u ms, sprite store %u ms, waits %u ms (%u), reads %u ms (%u KiB), sound %u ms, the rest %u ms; held at locks and IOP calls %u ms; the EE idle %u ms",
+            hs_log("long frame %u: %u ms: %u decodes %u ms, sprite store %u ms, waits %u ms (%u), reads %u ms (%u KiB), sound %u ms, the rest %u ms; held at locks and IOP calls %u ms; the EE idle %u ms; background unpacking %u ms",
                    (unsigned)g_frameNo, (unsigned)dt, (unsigned)(dec - pDec), (unsigned)d, (unsigned)c, (unsigned)w,
                    (unsigned)(b.waits - pb.waits), (unsigned)r, (unsigned)(b.readKiB - pb.readKiB), (unsigned)a,
                    (unsigned)(dt > known ? dt - known : 0), (unsigned)((hs_block_held_us() - pHeldUs) / 1000),
-                   (unsigned)(idle_ms() - pIdle));
+                   (unsigned)(idle_ms() - pIdle), (unsigned)((hs_bg_unpack_us() - pBgUs) / 1000));
         }
+        pBgUs = hs_bg_unpack_us();
         pDec = dec; pDecUs = decUs; pCacheUs = cacheUs; pAudioUs = audioUs; pHeldUs = hs_block_held_us(); pIdle = idle_ms(); pb = b; pFrame = g_frameNo + 1;
     }
     if (++g_frameNo % 250 == 0) {
@@ -280,6 +283,14 @@ void hs_video_present(const uint8_t* pixels, int width, int height, int pitch, c
         hs_log("  waits by all threads: %u ms (%u); sleeps and yields by all threads: %u ms (%u)", (unsigned)b.allWaitMs,
                (unsigned)b.allWaits, (unsigned)b.allSleepMs, (unsigned)b.allSleeps);
         hs_block_sites_report();
+        {
+            static uint32_t wUs, wSleeps, wMs;
+            uint32_t us = hs_bg_unpack_us(), sl = 0, ms = 0;
+            hs_bg_stats(&sl, &ms);
+            hs_log("  background readers' unpacking: %u ms; put off to the next frame %u times (%u ms asleep)",
+                   (unsigned)((us - wUs) / 1000), (unsigned)(sl - wSleeps), (unsigned)(ms - wMs));
+            wUs = us; wSleeps = sl; wMs = ms;
+        }
         hs_block_wait_hist_report();
         hs_block_held_report();
         if (hs_main_reads_report) hs_main_reads_report();

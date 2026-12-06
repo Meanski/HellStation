@@ -184,11 +184,11 @@ void hs_prof_report(unsigned frame) {
         for (unsigned i = 0; i < kSlots; i++)
             if (copy[i].count) { out[4 + 2 * n] = copy[i].bucket << 4; out[5 + 2 * n] = copy[i].count; n++; }
         out[0] = frame; out[1] = total; out[2] = outside; out[3] = n;
-        int fd = open("host:prof.bin", O_WRONLY | O_CREAT | O_APPEND, 0644);
-        if (fd >= 0) {
-            write(fd, out, (4 + 2 * n) * 4);
-            close(fd);
-        }
+        // Opened once and kept: ps2client's host: starts a reopened file again from
+        // nothing whatever O_APPEND says, so only the last report was ever in it.
+        static int fd = -2;
+        if (fd == -2) fd = open("host:prof.bin", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) write(fd, out, (4 + 2 * n) * 4);
     }
     for (int n = 0; n < 24; n++) {
         unsigned best = 0;

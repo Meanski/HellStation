@@ -230,6 +230,7 @@ extern "C" void hs_sprite_decodes_run(void) {
     }
 }
 // From hs_video_present: this is the drawing thread; and the frame's queued decodes.
+extern "C" void hs_bg_frame(void);
 extern "C" void hs_sprite_frame_boundary(void) {
     if (hs_sprite_draw_thread < 0) {
         g_jobLock = hs_mutex_create();
@@ -238,6 +239,7 @@ extern "C" void hs_sprite_frame_boundary(void) {
                hs_sync_sprite_loads ? "; off: sprite-sync" : "");
     }
     hs_sprite_decodes_run();
+    hs_bg_frame();  // storm_decompress.cpp: the background readers' unpacking starts a new ration
     hs_sprite_async_frame();
     hs_tile_prefetch_frame();  // tile_prefetch.cpp: tiles read ahead go into the tile cache
     static unsigned s_frames;
@@ -525,6 +527,7 @@ HS_CODEC_CC D2AsyncData_Line0x128* STRUCT_AllocAsyncData_Line0x128(D2PoolManager
 }  // namespace Fog::Src::AsyncData
 
 void hs_main_read_note(D2MPQFileStrc* file, uint32_t bytes, uint32_t ms);
+extern "C" volatile int hs_main_reading;
 // The calling thread's next read of exactly `size` bytes is answered from `buf` (tile_prefetch.cpp); null takes it back.
 extern "C" void hs_file_feed(const void* buf, uint32_t size) {
     if (buf) g_feed = {(const uint8_t*)buf, size, (int)hs_thread_id()};
@@ -563,8 +566,10 @@ HS_CODEC_CC int ERRORMANAGER_FReadFile(D2MPQFileStrc* pFileHandle, void* pOutput
         return hs_orig_ERRORMANAGER_FReadFile(pFileHandle, pOutputBuffer, nBytesToRead, pBytesRead, lpOverlapped, pCompletion,
                                               dwReadFlags);
     uint32_t t0 = hs_ticks_ms();
+    hs_main_reading = 1;  // storm_decompress.cpp: no ration on the unpacking this thread waits for
     int r = hs_orig_ERRORMANAGER_FReadFile(pFileHandle, pOutputBuffer, nBytesToRead, pBytesRead, lpOverlapped, pCompletion,
                                            dwReadFlags);
+    hs_main_reading = 0;
     hs_main_read_note(pFileHandle, nBytesToRead, hs_ticks_ms() - t0);
     return r;
 }

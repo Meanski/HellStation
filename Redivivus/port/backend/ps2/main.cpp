@@ -388,6 +388,7 @@ extern "C" int hs_storm_budget_kept;
 extern "C" int hs_sound_wait;
 extern "C" int hs_frame_copy;
 extern "C" int hs_tile_prefetch_off;
+extern "C" int hs_bg_ration;
 extern "C" int hs_keep_background_sprite_loads, hs_sync_sprite_loads, hs_read_trace, hs_sprite_async_off, hs_slow_stick_ms;
 extern "C" int hs_gs_renderer, hs_gs_menus;  // video.cpp
 int main(int argc, char** argv) {
@@ -505,6 +506,8 @@ int main(int argc, char** argv) {
         if (fd >= 0) { close(fd); hs_sprite_async_off = 1; hs_log("test: sprites loaded when first drawn, the frame waiting (sprite-wait)"); }
         fd = open("host:storm-budget", O_RDONLY);  // overrides/storm_stream_pace.cpp
         if (fd >= 0) { close(fd); hs_storm_budget_kept = 1; hs_log("test: Storm's read budget kept (storm-budget)"); }
+        fd = open("host:bg-ration", O_RDONLY);  // overrides/storm_decompress.cpp
+        if (fd >= 0) { close(fd); hs_bg_ration = 1; hs_log("test: background unpacking rationed by the frame (bg-ration)"); }
         fd = open("host:tile-wait", O_RDONLY);  // overrides/tile_prefetch.cpp
         if (fd >= 0) { close(fd); hs_tile_prefetch_off = 1; hs_log("test: tiles read when they are drawn (tile-wait)"); }
         fd = open("host:frame-copy", O_RDONLY);  // video.cpp

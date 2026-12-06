@@ -168,6 +168,9 @@ set(HS_PORT_WRAPS
     # Not a definition: SFile.cpp's calls to WaitForSingleObject (overrides/storm_stream_pace.cpp).
     "Storm|3rdparty/Storm/Source/SFile.cpp|WaitForSingleObject"
     "Fog|Source/Fog/Src/AsyncData.cpp|WaitForSingleObject"
+    # Not a definition: SFile.cpp's calls to PKWARE explode, timed and rationed for the
+    # background readers (overrides/storm_decompress.cpp).
+    "Storm|3rdparty/Storm/Source/SFile.cpp|_ZN5Storm9_3rdparty6PKWARE7explode7explodeEPFjPvPjS3_EPFvS3_S4_S3_EP11TDcmpStructS3_"
     # Not a definition: Codec.cpp's calls to memset (overrides/dcc_clear.cpp).
     "D2CMP|Source/D2CMP/SRC/Codec.cpp|memset"
     # No sprite preloading on a small-RAM target (overrides/sprite_precache_off.cpp).
@@ -263,6 +266,18 @@ function(hs_port_link target)
         # function in this file.
         set_property(SOURCE "${D2_ROOT}/3rdparty/Storm/Source/SComp.cpp" APPEND PROPERTY
             COMPILE_OPTIONS -O2 -finline -finline-small-functions)
+        # The software drawing and what feeds it: tiles, sprite blits, the light map,
+        # the view's visibility tests, and the unpacker of imploded files. A fight on
+        # the console is 50-64 ms of work a frame with nothing over 4% (PORTING_LOG,
+        # 2026-12-06, later); these files are about a quarter of it. -O2 for all;
+        # inlining only where nothing is wrapped or renamed.
+        foreach(src Source/D2CMP/SRC/FastCmp.cpp Source/D2CMP/SRC/CelCmp.cpp Source/D2Client/Draw/LightMap.cpp
+                    Source/D2gfx/D2GfxHelperStrc.cpp 3rdparty/Storm/3rdparty/PKWARE/explode.cpp)
+            set_property(SOURCE "${D2_ROOT}/${src}" APPEND PROPERTY COMPILE_OPTIONS -O2 -finline -finline-small-functions)
+        endforeach()
+        foreach(src Source/D2gfx/D2GFX.cpp Source/D2Client/GAME/View.cpp Source/D2Client/GAME/Draw.cpp)
+            set_property(SOURCE "${D2_ROOT}/${src}" APPEND PROPERTY COMPILE_OPTIONS -O2)
+        endforeach()
         # The SPU2 ADPCM encoder: every sample the game plays goes through it
         # (15% of the EE in a fight). Nothing patches it.
         set_property(SOURCE "${HS_PORT_DIR}/backend/ps2/audio.cpp" APPEND PROPERTY

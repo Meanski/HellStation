@@ -3312,3 +3312,41 @@ the owner: "genuine improvement. Still not perfect."
   `.dc6`), `.cof` and `.ds1` are the main thread's remaining reads in play.
 - The Linux build (`build-linux-nodbg`) links with these changes.
 
+## 2026-12-06 (night): a big fight profiled on the console: 50-64 ms of work, nothing over 4%
+
+In short: with a large pack the EE is busy 50-64 ms of every frame (89 in one fight of
+22 monsters) against a 40 ms budget, and no function is over 4% of it. Rationing the
+background unpacking did not help and is off; the hot drawing files are built -O2.
+
+- **The first 15 s after arriving** (run 18) were 61 ms a frame with the EE busy 80-100 ms
+  in the long ones and little waiting. Suspected: files unpacked in one go above the
+  drawing thread. Every archive read is unpacked by Storm's I/O thread, whoever asks
+  (found by counting calls by thread; the loader and tile reader never unpack). It is
+  now timed (`overrides/storm_decompress.cpp`, also SFile.cpp's calls to PKWARE explode
+  through a reference wrap): in the frame report and each long frame.
+- **Rationing it** (6 ms a frame, then asleep until the next frame, never while the
+  drawing thread is in a read of its own): run 19, a fight of about 22 monsters, 120 ms
+  a frame, 89 ms of it work; unpacking was 2-30 ms of long frames of 80-200, and a sprite
+  file's read took 123 ms where it was 35-58. Off by default; a file `bg-ration` turns it
+  on. The PCSX2 bench gave 21 and 55 long frames for the same build in two runs: it
+  cannot judge a change like this.
+- **The profiler's file** held only its last report: ps2client's `host:` starts a
+  reopened file from nothing whatever O_APPEND says. Opened once now. One console run
+  was wasted on it.
+- **The profile** (run 21, frames 751-1250, 34,774 samples, 18% idle), share of busy
+  time: software drawing 21% (D2gfx 10.2, sprite blits 5.6, light map 3.0, view 1.3),
+  libc and kernel 15% (printf about 3), D2Common 9.0, D2Client 7.6, memcpy 7.4, sprite
+  cache and codec 6.3, Storm 6.1, the background loader's own bookkeeping 4.7
+  (`find` 1.5, `sum_of` 1.1, plus the look-ahead's path building in D2CMP), the
+  controller overlay 2.9 (the target glow, a pixel at a time), WaitSema 2.7, the rest
+  under 2.5 each. The profiler's memcpy caller counts read 0 calls: not working.
+- **-O2 for the hot drawing files** (`cmake/port.cmake`: FastCmp, CelCmp, LightMap,
+  D2GfxHelperStrc and explode with inlining; D2GFX, GAME/View and GAME/Draw without):
+  9.5 KiB of text. Run 22: fight windows 45-54 ms of work a frame (run 21 with the
+  profiler: 50-64; the fights differ, so no gain is claimed). The owner: walking felt
+  better, fights still choppy, slightly better maybe. A menu frame is 25 ms of work.
+- One PCSX2 boot of this build stopped early in start-up (the log ends at the MPQ
+  indexes); the next boot of the same ELF and the console run were fine. Not explained.
+- **Next**: the loader's bookkeeping, the glow, printf in the frame path; then sprites
+  and walls on the GS.
+
