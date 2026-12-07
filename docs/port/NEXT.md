@@ -8,6 +8,13 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-08 (later): a monster's files are asked for when it comes into range**
+(`sprite_precache_off.cpp`, `hs_sprite_prefetch`; a file `monster-wait` turns it off).
+The start of a fight on the console was short of stick: 75-187 files wanted at once.
+PCSX2 bench: sprite-frames spent waiting 1,748 for 2,750-6,919. **Not yet run on the
+console.** Next if it helps: COFs the same way, big files' facings, effects of the
+monster's skills.
+
 **2026-12-08: item-drop pictures go through the background loader; overlay lengths
 are kept between sessions.** `hs_sprite_defer` takes DC6s under `\items\`
 (sprite_async.cpp); `overlay-lengths.bin` in the save folder (overlay_frames.cpp).

@@ -59,9 +59,18 @@ int load_watched(D2GfxDataStrc* g, int32_t bCheckOnly, int32_t bLoadAsCel, int* 
 // overrides/sprite_async.cpp: while the world is drawn, a sprite that isn't in memory
 // is read in the background and this request answers "not loaded" until it is.
 extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData);
+// A monster come into range (sprite_precache_off.cpp): its sprites' files are asked of
+// the background loader, and the client's preload is told each is there.
+extern "C" int hs_sprite_prefetching;
+extern "C" void hs_sprite_prefetch(D2GfxDataStrc* pGfxData);
 
 namespace D2CMP::SRC::SpriteCache {
 int __stdcall SPRITECACHE_GetOrLoadSprite(D2GfxDataStrc* pGfxData, int32_t bCheckOnly, int32_t bLoadAsCel) {
+    if (hs_sprite_prefetching && pGfxData && !pGfxData->pDC6) {
+        hs_sprite_prefetch(pGfxData);
+        pGfxData->pDC6Block = nullptr;
+        return 1;
+    }
     if (pGfxData && !bCheckOnly && !pGfxData->pDC6 && hs_sprite_defer(pGfxData)) {
         pGfxData->pDC6Block = nullptr;
         return 0;

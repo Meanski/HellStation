@@ -3463,3 +3463,28 @@ effect's first use in a session no longer loads it just to count its frames.
 - The read trace (`main thread read:`) now watches item pictures, `.ds1` and player
   layers after the character list's.
 
+## 2026-12-08 (later): a monster's sprite files asked for when it comes into range
+
+In short: the files a monster will need are read before it is on screen, not when it
+is first drawn; not yet run on the console.
+
+- **Why.** Console run 32, a pack coming on screen: the background loader read 75-187
+  files in a 250-frame window (1.7-1.9 MB, 8.4-17 s of reading, about 110 ms a read),
+  and the game thread's own reads queued behind them at 130-220 ms each. 44 long frames
+  in the fight, 3.1 s of them waiting. The start of a fight is short of stick.
+- **What.** The client's own preload is put back in another form
+  (`sprite_precache_off.cpp`): when a monster comes into range
+  (`ANIM_ResetMonsterFrameCache`), `GFX_AsyncLoadUnitSprites` (globalized) is run for
+  modes NU, WL, A1 and GH with `hs_sprite_prefetching` set, and
+  `SPRITECACHE_GetOrLoadSprite`'s wrap answers each layer by asking the background
+  loader for its file (`hs_sprite_prefetch`) and saying "loaded". Nothing is decoded
+  and nothing is read on the game's thread but the mode's COF. Once a class every 4 s.
+  Jobs asked for this way are read after everything asked for by the draw. A file
+  `monster-wait` beside the ELF turns it off.
+- **PCSX2 `slow-stick` bench**: 214 files asked ahead; sprite-frames spent waiting
+  1,748 (2,750 and 6,919 in the two runs before it); loader reads 356 (230, 257), so
+  some of what is read ahead is not used; long frames 26 (31, 29; the bench varies
+  21-55). No halt.
+- **Not done**: the COFs are still read on the game's thread, now at range entry;
+  a file over 64 KiB gets only its header ahead (its facings need the header first).
+

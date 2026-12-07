@@ -84,3 +84,4 @@ an overlay's length (its sprite's frame count << 8) is kept after the first ask,
 adding the overlay again doesn't load the sprite on the game's thread.
 The answers are also kept in `overlay-lengths.bin` in the save folder, so a session's first use of an overlay does not load it either. The background sprite loader (`sprite_async.cpp`) also takes DC6s under `\items\` (items lying on the ground).
 
+`GFX_AsyncLoadUnitSprites` (Gfx.cpp, static) is globalized as `hs_D2Client_GFX_AsyncLoadUnitSprites`: `overrides/sprite_precache_off.cpp` calls it when a monster comes into range, with `hs_sprite_prefetching` set so that the `SPRITECACHE_GetOrLoadSprite` wrap only asks the background loader for each layer's file.

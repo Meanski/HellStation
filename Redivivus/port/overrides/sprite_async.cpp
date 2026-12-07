@@ -144,6 +144,7 @@ struct Job {
     uint32_t sum, at;    // of those bytes; where they are in the IOP's ring
     bool lost;           // written over there
     int pinned;      // being copied from
+    bool pre;        // asked for ahead of sight only (hs_sprite_prefetch): read after everything on screen
     char path[88];
 };
 constexpr int kJobs = 320;  // with the IOP's ring each is one facing of one sprite: a fight has hundreds
@@ -162,6 +163,8 @@ Job g_jobs[kJobs];
 hs_mutex* g_lock;
 hs_cond* g_wake;
 uint32_t g_seq, g_frame, g_bytes;
+bool g_pre;  // the drawing thread is asking ahead of sight (hs_sprite_prefetch)
+uint32_t g_prefetched;
 // counters for the frame log
 uint32_t g_msOpen, g_msRead, g_msStore, g_msQueued;
 uint32_t g_deferred, g_queued, g_fed, g_fedHeaders, g_dropped, g_full, g_failed, g_readMs, g_readBytes, g_waitFrames, g_heapShort, g_ranges;
@@ -280,7 +283,7 @@ void loader(void*) {
     for (;;) {
         Job* job = nullptr;
         for (Job& j : g_jobs)
-            if (j.state == kQueued && (!job || (int32_t)(j.seq - job->seq) < 0)) job = &j;
+            if (j.state == kQueued && (!job || (job->pre && !j.pre) || (job->pre == j.pre && (int32_t)(j.seq - job->seq) < 0))) job = &j;
         if (!job) {
             hs_cond_wait(g_wake, g_lock, 1000);
             continue;
@@ -454,6 +457,7 @@ int want(const char* path, bool whole, uint32_t offset, uint32_t size) {
     }
     if (j) {
         j->lastWanted = g_frame;
+        if (!g_pre) j->pre = false;  // on screen now: ahead of the rest
         if (j->state == kReady) r = 1;
         else if (j->state == kFailed) { free_job(*j); r = -1; }
         else g_waitFrames++;
@@ -474,7 +478,7 @@ int want(const char* path, bool whole, uint32_t offset, uint32_t size) {
         } else if (whole && g_iopPool && small_ok(kIopWholeMax)) {
             slot->hash = hash; slot->whole = true; slot->offset = 0; slot->size = 0;
             slot->got = 0; slot->full = false; slot->iop = false; slot->seq = g_seq++; slot->lastWanted = g_frame;
-            slot->buf = nullptr; slot->pinned = 0;
+            slot->buf = nullptr; slot->pinned = 0; slot->pre = g_pre;
             strcpy(slot->path, path);
             slot->state = kQueued;
             g_queued++;
@@ -485,7 +489,7 @@ int want(const char* path, bool whole, uint32_t offset, uint32_t size) {
         } else {
             if (!whole) g_ranges++;
             slot->hash = hash; slot->whole = whole; slot->offset = whole ? 0 : offset; slot->size = whole ? 0 : size;
-            slot->got = 0; slot->full = false; slot->iop = false; slot->seq = g_seq++; slot->lastWanted = g_frame; slot->buf = nullptr; slot->pinned = 0;
+            slot->got = 0; slot->full = false; slot->iop = false; slot->seq = g_seq++; slot->lastWanted = g_frame; slot->buf = nullptr; slot->pinned = 0; slot->pre = g_pre;
             strcpy(slot->path, path);
             slot->state = kQueued;
             g_queued++;
@@ -620,6 +624,7 @@ namespace {
 uint32_t g_why[9];
 char g_whyName[9][40];
 int why(int i, const char* name) {
+    if (g_pre) return 0;
     static unsigned saidItem;
     if (i != 8 && !strncasecmp(name, "flp", 3) && saidItem++ < 12) hs_log("item picture %s: not put off, reason %d", name, i);
     g_why[i]++;
@@ -650,6 +655,10 @@ extern "C" void hs_sprite_async_frame(void) {
         for (int i = 0; i < 9; i++)
             if (g_why[i]) { hs_log("sprite look-ahead: %u not put off, %s (last %s)", g_why[i], kWhy[i], g_whyName[i]); g_why[i] = 0; }
     }
+    if (g_frame % 250 == 0 && g_prefetched) {
+        hs_log("sprite look-ahead: %u files asked for when their monster came into range", g_prefetched);
+        g_prefetched = 0;
+    }
     if (g_frame % 250 == 0 && g_memoHits) {
         hs_log("sprite look-ahead: %u requests known to be in the cache, skipped", g_memoHits);
         g_memoHits = 0;
@@ -673,8 +682,23 @@ extern "C" void hs_sprite_async_fed(void) { g_fed++; }
 // 1: the sprite isn't in memory and its read is under way: answer "not loaded" this
 // frame. 0: go on with the game's load (it is cached, or its bytes are in, or this
 // isn't a request that can be put off).
-extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData) {
-    if (hs_sprite_async_off || !hs_world_draw_depth || hs_sprite_draw_thread < 0 ||
+static int defer(D2GfxDataStrc* pGfxData, bool pre);
+extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData) { return defer(pGfxData, false); }
+// A sprite a unit will want soon (a monster come into range, sprite_precache_off.cpp):
+// its file is asked of the loader, behind everything on screen, and nothing is loaded
+// or decoded here. A big file's facings can't be asked for until its header is in.
+extern "C" int hs_sprite_prefetching;
+int hs_sprite_prefetching;
+extern "C" void hs_sprite_prefetch(D2GfxDataStrc* pGfxData) {
+    uint32_t before = g_deferred;
+    g_pre = true;
+    defer(pGfxData, true);
+    g_pre = false;
+    g_prefetched += g_deferred - before;
+    g_deferred = before;
+}
+static int defer(D2GfxDataStrc* pGfxData, bool pre) {
+    if (hs_sprite_async_off || (!pre && !hs_world_draw_depth) || hs_sprite_draw_thread < 0 ||
         (int)hs_thread_id() != hs_sprite_draw_thread)
         return 0;
     if (!g_lock) start();
@@ -776,6 +800,8 @@ const uint8_t* hs_sprite_header_feed;
 uint32_t hs_sprite_header_size, hs_sprite_header_pos;
 int hs_sprite_header_thread;
 int hs_sprite_defer(D2GfxDataStrc*) { return 0; }
+int hs_sprite_prefetching;
+void hs_sprite_prefetch(D2GfxDataStrc*) {}
 void hs_sprite_async_frame(void) {}
 void hs_sprite_async_fed(void) {}
 const uint8_t* hs_sprite_async_take(const char*, uint32_t, uint32_t, uint32_t*) { return nullptr; }
