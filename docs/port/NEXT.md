@@ -8,6 +8,14 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-08: item-drop pictures go through the background loader; overlay lengths
+are kept between sessions.** `hs_sprite_defer` takes DC6s under `\items\`
+(sprite_async.cpp); `overlay-lengths.bin` in the save folder (overlay_frames.cpp).
+A fight on the console still reads on the game's thread: monster `.COF` tables (67-117
+ms each), `palshift.dat`, `.ds1` presets; and an item header now and then from outside
+the world draw. Next: those, then the tile cache at 78-98% in fights, then units
+loaded whole before they are drawn.
+
 **2026-12-07 (evening): fight-start lock-ups were overlays loaded to count frames.**
 `GFXUTIL_GetOverlayFrameDelay` is wrapped (`overrides/overlay_frames.cpp`): the count is
 remembered per overlay. A backtrace on the main thread's reads by file name

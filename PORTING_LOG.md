@@ -3432,3 +3432,34 @@ game's thread went from 8 in 8 report windows to 0 in 8.
 - The owner also reports monsters and spells half appearing: units drawn while their
   layers are still arriving, since sprites load in the background (2026-12-04).
 
+## 2026-12-08: item-drop pictures read in the background; an overlay's length kept between sessions
+
+In short: an item dropping no longer reads the stick on the game's thread, and a spell
+effect's first use in a session no longer loads it just to count its frames.
+
+- **Item drops.** `items\flp*.dc6` went past the background loader as "not a DCC"
+  (run 30: 256-1,602 such requests a window, each new picture a 24-byte header read and
+  a 3-7 KiB body read on the game's thread, 30-115 ms each). The game loads them down
+  the same path as a DCC (`SPRITECACHE_LoadDCC` reads 24 bytes and a pointer a frame,
+  then `SPRITECACHE_LoadCelFileAndCache` reads the direction at line 0x379), so
+  `hs_sprite_defer` now takes a DC6 under `\items\`: the file is read whole by the
+  loader, the header reads are fed from it (only when all 24 + frames x 4 bytes are
+  there), then the body. Other DC6s are left to the game. Console run 31: the one drop
+  in it was loaded that way, no `flp` read on the game's thread.
+- **Not all of them yet**: in PCSX2 benches one or two item headers were still read on
+  the game's thread with no exit counted in the look-ahead, so from a request outside
+  the world draw (the look-ahead only acts inside it). Not traced yet.
+- **Overlay lengths.** The first ask for each overlay id still loaded the sprite:
+  timed in the wrap, 53-185 ms each, 8-11 of them in a bench fight; on the console
+  65-122 ms for a header or body (IceCastNew03, Gleam, IceExplode in run 31). The
+  answers are now written to `overlay-lengths.bin` in the save folder (4 KiB; by a
+  thread of its own, 5 s after a new one) and read at the first ask. Second bench run
+  with the file: 11 known at start, 1 loaded. `fopen` could not open the file on
+  `host:` where `open` could; not looked into.
+- **What a fight on the console still reads on the game's thread** (run 31): monster
+  animation tables (`MONSTERS\..\COF\*.COF`, 67-117 ms each), `palshift.dat` (81 ms),
+  `.ds1` presets (82 ms), a stray `.dt1`. The long frames there are these waits: e.g.
+  363 ms with 283 waiting and the EE idle 257.
+- The read trace (`main thread read:`) now watches item pictures, `.ds1` and player
+  layers after the character list's.
+

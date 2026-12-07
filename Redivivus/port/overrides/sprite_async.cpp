@@ -620,6 +620,8 @@ namespace {
 uint32_t g_why[9];
 char g_whyName[9][40];
 int why(int i, const char* name) {
+    static unsigned saidItem;
+    if (i != 8 && !strncasecmp(name, "flp", 3) && saidItem++ < 12) hs_log("item picture %s: not put off, reason %d", name, i);
     g_why[i]++;
     size_t n = strlen(name);
     snprintf(g_whyName[i], sizeof g_whyName[i], "%s", n > 38 ? name + n - 38 : name);
@@ -643,7 +645,7 @@ extern "C" void hs_sprite_async_frame(void) {
         if (j.state == kReady) held++;
     }
     if (g_frame % 250 == 0) {
-        static const char* const kWhy[9] = {"no name", "not a DCC", "header can't be read here", "header bytes gone", "header odd",
+        static const char* const kWhy[9] = {"no name", "not a DCC or a dropped item", "header can't be read here", "header bytes gone", "header odd",
                                             "several facings a block", "facing out of range", "facing too big", "bytes in"};
         for (int i = 0; i < 9; i++)
             if (g_why[i]) { hs_log("sprite look-ahead: %u not put off, %s (last %s)", g_why[i], kWhy[i], g_whyName[i]); g_why[i] = 0; }
@@ -693,7 +695,11 @@ extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData) {
     char name[260], path[260];
     name[0] = path[0] = 0;
     if (!hs_D2CMP_SPRITECACHE_FindOrLoad(name, &g) || !name[0]) return why(0, name);
-    if (!hs_D2CMP_SPRITECACHE_LoadDC6(name, &g, path) || !(g.dwRenderFlags & 1)) return why(1, name);  // not a DCC
+    if (!hs_D2CMP_SPRITECACHE_LoadDC6(name, &g, path)) return why(1, name);
+    // A DCC, or an item lying on the ground (items\flp*.dc6, a few KiB each: read on
+    // this thread they were 30-115 ms a drop on the console). Other DC6s: the game's way.
+    const bool dcc = (g.dwRenderFlags & 1) != 0;
+    if (!dcc && !strstr(path, "\\items\\")) return why(1, name);
     bool fedHeader = false;
     if (!hs_CelDataFind((D2CelDataHashTableStrc*)gaCelDataHashTable, name)) {
         // The file's header isn't known yet: the file is read in the background (whole,
@@ -704,6 +710,16 @@ extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData) {
         uint32_t got = 0;
         const uint8_t* bytes = hs_sprite_async_take(path, 0, kHeaderBytes, &got);
         if (!bytes) return why(3, name);
+        if (!dcc) {
+            // SPRITECACHE_LoadDCC reads a DC6's 24 bytes, then a pointer for each frame:
+            // all of it has to be here, or its second read would start at the file's top.
+            uint32_t dirs = 0, frames = 0;
+            if (got >= 24) { memcpy(&dirs, bytes + 16, 4); memcpy(&frames, bytes + 20, 4); }
+            if (got < 24 || !dirs || dirs > 32 || !frames || frames > 256 || 24 + dirs * frames * 4 > got) {
+                hs_sprite_async_release(bytes);
+                return why(4, name);
+            }
+        }
         hs_sprite_header_feed = bytes;
         hs_sprite_header_size = got;
         hs_sprite_header_pos = 0;
@@ -720,7 +736,8 @@ extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData) {
         hs_sprite_async_release(bytes);
         g_fedHeaders++;
     }
-    if (!hdr || (hdr->dwCacheFlags & 1) || !(hdr->dwCacheFlags & 2) || !hdr->nDirections || hdr->nDirections > 32) return why(4, name);
+    if (!hdr || (hdr->dwCacheFlags & 1) || dcc != ((hdr->dwCacheFlags & 2) != 0) || !hdr->nDirections || hdr->nDirections > 32)
+        return why(4, name);
     int dirIdx = 0;
     uint32_t step = 0;
     if (D2GfxHashEntryStrc* in = hs_GfxHashFind(hs_D2CMP_gaGfxHashTable, &g, &dirIdx, &step, hdr)) {
@@ -732,7 +749,7 @@ extern "C" int hs_sprite_defer(D2GfxDataStrc* pGfxData) {
         memo.gen = g_bucketGen[memo.bucket];
         return 0;
     }
-    if (step != 1) return why(5, name);  // several directions a block (not on a small-RAM target): the game's way
+    if (dcc && step != 1) return why(5, name);  // several directions a block (not on a small-RAM target): the game's way
     // The frames SPRITECACHE_LoadCelFileAndCache would read for this request.
     uint32_t first;
     eD2UnitType type = g.eUnitType;

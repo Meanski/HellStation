@@ -82,4 +82,5 @@ all of it), so the background loader's look-ahead can skip a request it found th
 `GFXUTIL_GetOverlayFrameDelay` (GfxUtil.cpp) is wrapped by `overrides/overlay_frames.cpp`:
 an overlay's length (its sprite's frame count << 8) is kept after the first ask, so
 adding the overlay again doesn't load the sprite on the game's thread.
+The answers are also kept in `overlay-lengths.bin` in the save folder, so a session's first use of an overlay does not load it either. The background sprite loader (`sprite_async.cpp`) also takes DC6s under `\items\` (items lying on the ground).
 
