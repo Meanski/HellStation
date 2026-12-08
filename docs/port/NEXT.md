@@ -8,6 +8,12 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-08 (evening): a heavy fight re-reads its own sprites** (console: over half
+of the reads repeat one from the last minute; the sprite cache full, the IOP's held
+files turning over). The flicker the owner sees is that. Next: memory for sprites,
+taken from cold data (raw tables 2.1 MB at DataTbls.cpp:2095, strings 1.2 MB, the
+tile cache 2 MB), not more read-ahead.
+
 **2026-12-08 (later): a monster's files are asked for when it comes into range**
 (`sprite_precache_off.cpp`, `hs_sprite_prefetch`; a file `monster-wait` turns it off).
 The start of a fight on the console was short of stick: 75-187 files wanted at once.

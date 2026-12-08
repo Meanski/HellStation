@@ -3488,3 +3488,24 @@ is first drawn; not yet run on the console.
 - **Not done**: the COFs are still read on the game's thread, now at range entry;
   a file over 64 KiB gets only its header ahead (its facings need the header first).
 
+## 2026-12-08 (evening): a big fight reads the same sprite files again and again
+
+In short: measured on the console, over half of a heavy fight's sprite reads repeat a
+read made within the last minute; the fight needs more than memory holds.
+
+- Run 33 (range-entry prefetch on): the owner felt an improvement; monsters and spells
+  still flicker in and out. Fight windows 44-53 ms a frame, the EE idle 12-20%, the
+  game thread's own reads 0.2-1.2 s in 10 s; the loader read 2-2.7 MB in every window
+  and dropped 117-169 files for room.
+- Run 34, a heavier fight (frames 61-78 ms), with a count of repeats
+  (`sprite reads: N asked for again within a minute`): by window, 65 of 261, 129 of
+  304, 164 of 276, 124 of 209, 32 of 48; most asked by the draw, not the prefetch.
+  The sprite cache was full (2,414 of 2,560 KiB, 384 sprites evicted) and the IOP's
+  608 KiB of held files turned over (up to 274 dropped a window); 20,000-26,000
+  sprite-frames a window spent waiting, which is the flicker.
+- So reading earlier is not enough: what a fight shows does not fit in 2.5 MB decoded
+  plus 608 KiB of files, and each thing pushed out costs a 50-110 ms read to bring back.
+  Memory that could go to sprites, from the same run's owner list: raw data tables
+  2,070 KiB (DataTbls.cpp:2095), the tile cache 2,048 KiB, string tables 1,157 KiB, the
+  sound table 651 KiB, AnimData 557 KiB.
+

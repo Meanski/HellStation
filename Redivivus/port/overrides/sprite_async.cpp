@@ -165,6 +165,18 @@ hs_cond* g_wake;
 uint32_t g_seq, g_frame, g_bytes;
 bool g_pre;  // the drawing thread is asking ahead of sight (hs_sprite_prefetch)
 uint32_t g_prefetched;
+// Reads that repeat one made in the last minute (the bytes were let go and wanted again):
+// by the request's hash, when it was last queued.
+struct Seen { uint32_t key, frame; };
+Seen g_seen[2048];
+uint32_t g_again, g_againDraw, g_newReads;
+void note_queued(uint32_t hash, uint32_t offset, bool whole) {
+    uint32_t key = (hash ^ (whole ? 0 : offset * 2654435761u)) | 1;
+    Seen& e = g_seen[key % 2048];
+    if (e.key == key && g_frame - e.frame < 1500) { g_again++; if (!g_pre) g_againDraw++; }
+    else g_newReads++;
+    e.key = key; e.frame = g_frame;
+}
 // counters for the frame log
 uint32_t g_msOpen, g_msRead, g_msStore, g_msQueued;
 uint32_t g_deferred, g_queued, g_fed, g_fedHeaders, g_dropped, g_full, g_failed, g_readMs, g_readBytes, g_waitFrames, g_heapShort, g_ranges;
@@ -482,6 +494,7 @@ int want(const char* path, bool whole, uint32_t offset, uint32_t size) {
             strcpy(slot->path, path);
             slot->state = kQueued;
             g_queued++;
+            note_queued(slot->hash, slot->offset, slot->whole);
             hs_cond_broadcast(g_wake);
         } else if (!(whole = whole && !g_iopPool && roomy()) && ((g_iopPool ? 0 : trim_locked(true)), !small_ok(size))) {
             g_heapShort++;
@@ -493,6 +506,7 @@ int want(const char* path, bool whole, uint32_t offset, uint32_t size) {
             strcpy(slot->path, path);
             slot->state = kQueued;
             g_queued++;
+            note_queued(slot->hash, slot->offset, slot->whole);
             hs_cond_broadcast(g_wake);
         }
     }
@@ -658,6 +672,10 @@ extern "C" void hs_sprite_async_frame(void) {
     if (g_frame % 250 == 0 && g_prefetched) {
         hs_log("sprite look-ahead: %u files asked for when their monster came into range", g_prefetched);
         g_prefetched = 0;
+    }
+    if (g_frame % 250 == 0 && (g_again || g_newReads)) {
+        hs_log("sprite reads: %u asked for again within a minute of the last time (%u of them by the draw), %u new", g_again, g_againDraw, g_newReads);
+        g_again = g_againDraw = g_newReads = 0;
     }
     if (g_frame % 250 == 0 && g_memoHits) {
         hs_log("sprite look-ahead: %u requests known to be in the cache, skipped", g_memoHits);
