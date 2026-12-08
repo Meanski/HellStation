@@ -401,14 +401,19 @@ struct HwTex {
     uint32_t key2;
     uint32_t vram, bytes, lastFrame;
     uint16_t tw, th;
+    bool ground;  // a floor tile (renderer_ps2.cpp's key2 for them); else a blended sprite's frame or a menu image
 };
+// Floor tiles and blended sprites share the pool, least recently drawn first out. A
+// share of its own for sprites was tried (448 KiB, 2026-12-08): a fight's steady set of
+// blended sprites is a little more than that, and it turned over 3 textures a frame for
+// ever. The uploads are counted by kind instead.
 constexpr int kHwTexMax = 384;
 HwTex g_hwTex[kHwTexMax];
 int g_hwTexCount;
 uint32_t g_hwPoolBase, g_hwPoolEnd, g_hwClutVram, g_hwLumaVram;
 u32* g_hwClut;
 u32* g_hwLuma;  // the same colours with brightness as alpha: the darken blend multiplies the screen by it
-unsigned g_hwUploads, g_hwEvictions, g_hwQuads;
+unsigned g_hwUploads, g_hwEvictions, g_hwQuads, g_hwGroundUploads;
 
 // What an 8-bit texture of tw x th takes in GS memory, and its buffer width. The GS
 // stores 8-bit texels in pages of 128x64, 16x16 blocks in Z-order inside a page: a
@@ -486,11 +491,16 @@ void hw_begin_frame() {
     gsKit_texture_send(g_hwClut, 16, 16, g_hwClutVram, GS_PSM_CT32, 1, GS_CLUT_PALLETE);
     gsKit_clear(g_gs, GS_SETREG_RGBAQ(0, 0, 0, 0x80, 0));
     if (g_hwFrame % 250 == 0) {
-        uint32_t used = 0;
-        for (int i = 0; i < g_hwTexCount; i++) used += g_hwTex[i].bytes;
-        hs_log("GS: %u quads a frame, %u texture uploads and %u evictions in 250 frames, %d textures in %u of %u KiB", g_hwQuads / 250,
-               g_hwUploads, g_hwEvictions, g_hwTexCount, (unsigned)(used >> 10), (unsigned)((g_hwPoolEnd - g_hwPoolBase) >> 10));
-        g_hwQuads = g_hwUploads = g_hwEvictions = 0;
+        uint32_t used = 0, floorBytes = 0;
+        int floors = 0;
+        for (int i = 0; i < g_hwTexCount; i++) {
+            used += g_hwTex[i].bytes;
+            if (g_hwTex[i].ground) { floors++; floorBytes += g_hwTex[i].bytes; }
+        }
+        hs_log("GS: %u quads a frame, %u texture uploads (%u of floor tiles) and %u evictions in 250 frames, %d textures in %u of %u KiB "
+               "(%d floor tiles in %u KiB)", g_hwQuads / 250, g_hwUploads, g_hwGroundUploads, g_hwEvictions, g_hwTexCount,
+               (unsigned)(used >> 10), (unsigned)((g_hwPoolEnd - g_hwPoolBase) >> 10), floors, (unsigned)(floorBytes >> 10));
+        g_hwQuads = g_hwUploads = g_hwEvictions = g_hwGroundUploads = 0;
     }
 }
 }  // namespace
@@ -512,6 +522,7 @@ int hs_gs_texture_put(const void* key, uint32_t key2, const uint8_t* pixels, int
     hw_init();
     hw_begin_frame();
     uint32_t tbw = 2, bytes = hw_footprint(tw, th, &tbw), at = 0;
+    const bool ground = (key2 >> 20) == 0x71e;
     int slot = hw_find_gap(bytes, &at);
     while (slot < 0 || g_hwTexCount >= kHwTexMax) {
         // The texture drawn longest ago goes; one drawn this frame only after what is
@@ -526,7 +537,8 @@ int hs_gs_texture_put(const void* key, uint32_t key2, const uint8_t* pixels, int
     }
     std::memmove(&g_hwTex[slot + 1], &g_hwTex[slot], sizeof(HwTex) * (size_t)(g_hwTexCount - slot));
     g_hwTexCount++;
-    g_hwTex[slot] = {key, key2, at, bytes, g_hwFrame, (uint16_t)tw, (uint16_t)th};
+    g_hwTex[slot] = {key, key2, at, bytes, g_hwFrame, (uint16_t)tw, (uint16_t)th, ground};
+    if (ground) g_hwGroundUploads++;
     SyncDCache((void*)pixels, (u8*)pixels + tw * th);
     if (!send_by_reference(pixels, tw, th, at, GS_PSM_T8, tbw)) gsKit_texture_send((u32*)pixels, tw, th, at, GS_PSM_T8, tbw, GS_CLUT_TEXTURE);
     g_hwUploads++;

@@ -3509,3 +3509,29 @@ read made within the last minute; the fight needs more than memory holds.
   2,070 KiB (DataTbls.cpp:2095), the tile cache 2,048 KiB, string tables 1,157 KiB, the
   sound table 651 KiB, AnimData 557 KiB.
 
+## 2026-12-08 (night): lvlprest packed, the sprite cache 2,816 KiB; GS uploads counted by kind
+
+In short: 313 KiB of a cold table given to sprites; the GS texture churn in fights is
+blended sprites' frames, and a share of their own made it worse.
+
+- **lvlprest.txt's table** (`overrides/lvlprest_compact.cpp`): 1,091 rows of 432
+  bytes, 460 KiB, read only through `TXT_LvlPrest_GetLine` and
+  `TXT_LvlPrest_FindLineByLevelId`. Packed at the first ask (zero runs counted) into
+  147 KiB and the table given back; a row asked for is unpacked into its own block and
+  kept (32 rows, 13 KiB, in the bench route). The other raw tables (monstats, skills,
+  missiles, objects) are indexed directly all over the generated code: not this way.
+- **The sprite cache and its arena are 2,816 KiB** (2,560). PCSX2 bench: no halt,
+  heap room at its lowest 1,657 KiB free. Not yet run on the console; Act 4's town is
+  the place it ran out before (2026-11-28) and has not been rerun.
+- **GS texture pool.** In run 34's fight it took 2,253 uploads in 250 frames. The pool
+  holds floor tiles (32 KiB each) and blended sprites (modes 0-3: every frame of a
+  spell effect is a texture). Tried: a 448 KiB share for sprites, so they could not
+  push the floor out. In the bench the steady set of blended sprites is a little over
+  that and it turned over 750 textures in every 250 frames where the shared pool turned
+  over 0-4. Taken out; the pool is shared, least recently drawn out, as before. The
+  report now counts floor-tile uploads apart, and the console will say whether the
+  floor is being pushed out at all.
+- `hw_ground` looks for the tile's texture before asking the tile cache for its
+  pixels: a floor tile on the GS is no longer touched in main memory. Tile reads on
+  the game's thread in the bench are unchanged by it (181 and 23 against 181 and 38).
+

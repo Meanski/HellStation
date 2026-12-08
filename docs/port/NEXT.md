@@ -8,6 +8,12 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-08 (night): the sprite cache is 2,816 KiB**, paid for by packing lvlprest's
+table (`lvlprest_compact.cpp`, 313 KiB). **Not yet on the console; rerun Act 4's town.**
+A fixed share of GS memory for blended sprites was tried and was worse (don't retry at
+448 KiB); floor-tile uploads are now counted apart in the `GS:` line. Other cold data
+to move: strings 1.2 MB, the sound table 651 KiB, AnimData 557 KiB.
+
 **2026-12-08 (evening): a heavy fight re-reads its own sprites** (console: over half
 of the reads repeat one from the last minute; the sprite cache full, the IOP's held
 files turning over). The flicker the owner sees is that. Next: memory for sprites,

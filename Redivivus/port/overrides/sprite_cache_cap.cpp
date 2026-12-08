@@ -31,7 +31,7 @@ namespace {
 // 2.5 MB broke it up (a fight session, 2026-11-20; Act 4's town, 2026-11-28).
 // 19% off the fight benchmark against 2 MB (PORTING_LOG, 2026-11-28).
 #ifndef HS_SPRITE_CACHE_KIB  // overridable for measuring (compile definition)
-#  define HS_SPRITE_CACHE_KIB 2560
+#  define HS_SPRITE_CACHE_KIB 2816  // with the arena (fog_exact_alloc.cpp)
 #endif
 constexpr uint32_t kSmallRamSpriteCache = HS_SPRITE_CACHE_KIB << 10;
 // The game gives the LRU a flat 6 MB (D2Client UI/Draw.cpp). It fills as the

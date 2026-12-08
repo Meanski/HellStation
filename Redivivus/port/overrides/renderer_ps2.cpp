@@ -135,10 +135,12 @@ void __fastcall SetPaletteTable(BYTE** ppTables) {
 bool g_hwMap;
 alignas(64) uint8_t g_tileRaster[0x8000];
 bool hw_ground(D2TileLibraryEntryStrc* pTile, D2GfxLightExStrc* pLight, int x, int y, int panels) {
-    if (!D2CMP::SRC::SpriteCache::SPRITECACHE_AllocEntry(pTile, 1, 0)) return true;  // as the software draw: nothing
-    uint32_t key2 = 0x71e00000u | (uint32_t)pTile->nSubTiles;
+    // The tile's pixels in main memory are only wanted to make the texture: a tile
+    // that is on the GS is not touched there, and ages out of the tile cache.
+    uint32_t key2 = 0x71e00000u | ((uint32_t)pTile->nSubTiles & 0xfffff);  // the 0x71e marks a floor tile for the pool (video.cpp)
     int tex = hs_gs_texture_find(pTile, key2);
     if (tex < 0) {
+        if (!D2CMP::SRC::SpriteCache::SPRITECACHE_AllocEntry(pTile, 1, 0)) return true;  // as the software draw: nothing
         D2Glide::glBlocks::GLBLOCKS_RenderTileSubBlocks(pTile, g_tileRaster);
         tex = hs_gs_texture_put(pTile, key2, g_tileRaster, 256, 128);
         if (tex < 0) return false;

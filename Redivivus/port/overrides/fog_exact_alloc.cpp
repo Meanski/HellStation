@@ -213,7 +213,7 @@ bool in_region(size_t n) { return n >= kRegionFrom; }
 // by 18 KiB; with them in the arena (emptied at every act change) the route
 // reached Act 5 in 4 runs of 5 (PORTING_LOG, 2026-11-28).
 #ifndef HS_SPRITE_ARENA_KIB  // compile definition; 0: no sprite arena
-#  define HS_SPRITE_ARENA_KIB 2560
+#  define HS_SPRITE_ARENA_KIB 2816  // 2560 until lvlprest was packed (lvlprest_compact.cpp, 313 KiB back; 2026-12-08)
 #endif
 struct Span { uint32_t at, size; };
 struct Arena {
