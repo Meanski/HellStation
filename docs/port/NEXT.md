@@ -8,6 +8,15 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 
+**2026-12-10: in a big fight the stick is busy 80% of the time**, sprites 7.8 s of an
+18 s window at the stick's own speed (30 ms a read), tiles and sounds most of the
+rest. Moving the tile cache's memory to sprites (768 KiB) halted on a fragmented heap
+again (don't retry while the sprite arena is reserved whole). Next candidates: sprites
+ahead of tile read-ahead and first-play sounds in the stick's queue during a fight;
+fewer tile re-reads (the tile cache is trimmed when the heap is tight, then read
+again); then walls and sprites on the GS. The five-act route needs fixing before the
+next memory change (`go back` fails in Act 1's field).
+
 **2026-12-08 (night): the sprite cache is 2,816 KiB**, paid for by packing lvlprest's
 table (`lvlprest_compact.cpp`, 313 KiB). **Not yet on the console; rerun Act 4's town.**
 A fixed share of GS memory for blended sprites was tried and was worse (don't retry at

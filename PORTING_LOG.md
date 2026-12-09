@@ -3535,3 +3535,35 @@ blended sprites' frames, and a share of their own made it worse.
   pixels: a floor tile on the GS is no longer touched in main memory. Tile reads on
   the game's thread in the bench are unchanged by it (181 and 23 against 181 and 38).
 
+## 2026-12-10: where the stick's time goes in a fight; the tile cache's memory tried for sprites again
+
+In short: in a big fight the stick is busy 80% of the time, half of it on things that
+are not sprites; moving 768 KiB from the tile cache to the sprite cache halted on a
+fragmented heap after nine minutes in PCSX2 and is out again.
+
+- **Run 35** (the 2,816 KiB sprite cache, a big fight, frames 74-105 ms): repeats
+  132 of 315 and 197 of 314 reads, as before. About 530 different sprite files asked
+  for in under a minute, some 5 MB; 3.4 MB is held. GS uploads: 36-65 floor tiles a
+  window against up to 1,770 sprite frames: the floor is not being pushed out.
+- **The stick, one 18.4 s window of that fight** (from the frame report, no new
+  measurement): file reads by all threads 14.7 s. Sprites: 254 reads, 2,904 KiB,
+  7.8 s, 30 ms each, which is what the stick does for 11 KiB (stick-test: 12 ms +
+  1.35 ms a KiB). The rest: 271 fills of the 16 KiB read windows, 6.9 s: the tile
+  read-ahead (59 tiles, 4.2 s), the game thread's own tiles (18, 1.6 s), sounds on
+  their first play. So a sprite read is not slow, it waits its turn: the loader's
+  57 ms a read is 30 of reading and the rest queueing behind tiles and sounds.
+- **The owner's question: the ground is on the GS, why keep its tile cache?** With
+  `hw_ground` no longer touching a tile that is on the GS (2026-12-08), tried again:
+  `HS_GS_TILE_MEMORY_TO_SPRITES_KIB` 768 (tile LRU 1,280 KiB, sprite cache and arena
+  3,584). Act 1 bench: fine, 20 long frames, the LRU at 99%. A longer session
+  (14,000 frames): `malloc(82 KiB)` failed with 1,578 KiB free and no piece over
+  79 KiB, Fog halt. The same end as on 2026-12-03. The arena is reserved whole while
+  the tile LRU only gave up what it was not using (it was at 71-80% of 2,048), so the
+  heap lost about 450 KiB. Back to 0.
+- The five-act route (`drive.py acts`) did not get past Act 1 in two tries today (it
+  could not walk back to the waypoint; once it saw no waypoint at all), so **the
+  2,816 KiB sprite cache has still not been run through Act 4**. A long fight soak
+  did not run either (the script stayed in town).
+- The bench scripts lived in the session's scratch folder and were cleaned away;
+  recovered, and kept in `~/.hellstation-bench/` (bench.sh, walk.py, toact1.py).
+
