@@ -1,10 +1,187 @@
 # Handoff: where HellStation stands and what's next
 
-Written 2026-11-18, rewritten at the end of 2026-11-19, updated through 2026-11-25, for whoever picks the work up next (the
+Written 2026-11-18, rewritten at the end of 2026-11-19, updated through 2026-12-10 (the handover section below is the place to start), for whoever picks the work up next (the
 owner is changing Claude accounts, so assume no memory of earlier sessions: everything needed is in
 the repo). Read [AGENTS.md](../../AGENTS.md) first (the contract), then this. The full history is
 in [PORTING_LOG.md](../../PORTING_LOG.md); each entry opens with an "In short:" line. The task list
 is the [issue tracker](https://github.com/Meanski/HellStation/issues).
+
+## Start here: handover of 2026-12-10
+
+Written for a fresh session with no memory of the work. The paragraphs under "Status"
+below are the day-by-day history, newest first; this section is the summary and the
+plan. Numbers are from the owner's console (SCPH-70002, game data on a USB 1.1 stick,
+booted over ps2link) unless they say PCSX2.
+
+### Where it stands
+
+| | On the console |
+|-|-|
+| Menus, town | steady 25 FPS (40 ms frames) |
+| Walking between areas | mostly smooth; a loading screen of 15-30 s on arrival |
+| Small and medium fights | 44-53 ms frames, some hitches |
+| Big fights (20+ monsters, spells) | 74-105 ms frames; monsters and spells flicker in and out |
+| Crashes | none in the last eight console runs |
+
+The owner's verdict on the last runs: "it felt better... monsters can kinda glitch in
+and out of seeing them, same with spells". The owner is tired of one-change-a-run:
+**batch changes, test them in PCSX2 first, ask for few console runs.**
+
+### The wall, measured
+
+- A big fight asks for about 530 different sprite files in under a minute, some 5 MB.
+  What is held: a 2,816 KiB cache of decoded sprites and 608 KiB of files in the IOP.
+  So over half of a big fight's sprite reads repeat a read from the last minute
+  (`sprite reads: N asked for again within a minute`: 197 of 314 in one 10 s window).
+  A sprite being read again is not drawn: that is the flicker.
+- The stick gives 600-725 KB/s in a row and about 12 ms to start a read elsewhere: an
+  11 KiB sprite file is 30 ms. In a big fight it is busy 80% of the time: sprites 7.8 s
+  of an 18 s window, the rest ground tiles (read ahead, and read again after the tile
+  cache is trimmed for memory) and sounds on their first play. A sprite read waits its
+  turn behind those: 57 ms from asking to having.
+- The CPU: 37-47 ms of work a frame in an ordinary fight against a 40 ms budget, more
+  in a big one. Spread thin (profile of 2026-12-06): software drawing 21%, libc and
+  kernel 15%, memcpy 7%, nothing over 4%.
+- PCSX2 shows none of the stick's cost and its fight bench varies 21-55 long frames
+  for one build. It is good for "does it halt" and for counts (reads, repeats, GS
+  uploads), not for feel. **Measure fights on the console.**
+
+### What 2026-12-06 to 2026-12-10 did
+
+Worked, and in the build:
+- Ground tiles read ahead of the player by a thread (`tile_prefetch.cpp`).
+- The once-a-second hitch: `host:live.txt` polled on the game's thread (off on a
+  console boot; `live-input` turns it on). Any `host:` call there costs 45-65 ms.
+- A mid-fight freeze: gsKit malloc'd 300 KiB a frame. The frame and tile textures go
+  to the GS by reference (`send_by_reference`, video.cpp).
+- Fight-start lock-ups: overlays loaded only to count their frames. The count is
+  remembered, and kept between sessions in `overlay-lengths.bin` in the save folder
+  (`overlay_frames.cpp`).
+- Item-drop pictures (`items\flp*.dc6`) go through the background loader.
+- A monster's sprite files are asked for when it comes into range, behind everything
+  on screen (`sprite_precache_off.cpp`, `hs_sprite_prefetch`; `monster-wait` turns it off).
+- lvlprest's table packed, 313 KiB back, given to the sprite cache (2,560 to 2,816 KiB).
+- The frame report: background unpacking time, why a sprite request was not put off,
+  repeat reads, GS uploads by kind, a backtrace on slow main-thread reads by file name
+  (`hs_main_read_note`, dcc_timing.cpp).
+
+Tried and dropped (don't retry as they were):
+- Rationing background unpacking by the frame: no gain (`bg-ration` keeps the code).
+- A fixed 448 KiB share of GS texture memory for blended sprites: it turned over 750
+  textures in every 250 frames where the shared pool turned over 0-4.
+- Moving 768 KiB (or 1,280) from the tile cache to the sprite cache
+  (`HS_GS_TILE_MEMORY_TO_SPRITES_KIB`): a fragmented-heap halt after nine minutes, twice
+  now. The arena is reserved whole; the tile cache only gives up what it wasn't using.
+- 256 KiB more sprite cache: no measurable change in a big fight.
+- Reading one facing at a time, fewer facings, a faster `host:` path: see the history.
+
+Not verified:
+- The 2,816 KiB sprite cache through Act 4's town (where memory ran out on 2026-11-28).
+  `drive.py acts N` failed twice in Act 1's field on 2026-12-10 (`go back: still N
+  away`): fix the route before the next memory change.
+- The Linux builds have not been linked since `overlay_frames.cpp`, the sprite
+  loader's DC6 path, `lvlprest_compact.cpp` and the prefetch went in. The sanitizer
+  sweep should run over them (lvlprest and the overlay wrap build on every target).
+- A few item-picture headers are still read on the game's thread from outside the
+  world draw (one or two a bench run); not traced.
+
+### The two proposals (the owner has agreed to pursue both)
+
+**A. Repack the game data with a build tool.** The stick is the tighter limit, so
+this goes first.
+
+- The idea: a tool under `tools/port/` reads the user's own MPQs (`$D2DATA`) and
+  writes pack files that sit beside them on the stick (never in the repo). A pack holds
+  everything one monster type (or one effect, one player class and gear layer) needs,
+  in the order it is needed, so one read at the stick's sequential speed replaces
+  10-20 reads of 30 ms each. The same layout is what a disc needs (a DVD drive reads
+  2-5 MB/s but pays about 100 ms to move: scattered small files would be worse there
+  than on the stick). The owner has no DVD burner today.
+- Where it plugs in: the background loader's jobs are keyed by path
+  (`sprite_async.cpp`: `want`, `hs_sprite_async_take`, the `loader` thread); the
+  range-entry hook already names the unit (`ANIM_ResetMonsterFrameCache` wrap in
+  `sprite_precache_off.cpp`). A pack read would fill many jobs from one read. Reads
+  through Storm unpack on its I/O thread (0.9-2.7 s of a 10 s fight window): a pack
+  read directly, stored as the files' own bytes, skips that (DCC is already packed).
+  COFs, `palshift.dat` and overlays belong in the pack too: they are what the game's
+  thread still reads itself in a fight (67-220 ms each).
+- Open questions to settle with a prototype, not on paper: where a 150-400 KiB pack is
+  held (the IOP's 608 KiB ring holds two; the heap has about 1 MB free in a fight, in
+  pieces); whether packs are whole monster types or type-and-mode; what the index
+  costs in RAM. An idea not checked: store sprites in a form that is drawn without the
+  2.5x expansion a DCC decode makes (1,758 KiB in, 4,442 KiB out), so the same cache
+  holds more; a DC6 is already drawn from its file bytes (`SpriteCache.cpp:0x379`).
+- First step: one monster type (Fallen, token FA, is in every Act 1 bench), packed by
+  a script, read by the loader when the pack exists, behind a flag file. Measure in
+  PCSX2 with `slow-stick` (reads and repeats), then one console run.
+
+**B. Walls and sprites drawn by the GS.** The CPU side.
+
+- Today (`overrides/renderer_ps2.cpp`, `backend/ps2/video.cpp`): the ground is GS
+  quads from a 2.3 MB texture pool (a floor tile is 256x128, 32 KiB), blended sprites
+  (draw modes 0-3) are GS quads too, and everything else is drawn in software into an
+  8-bit frame laid over them. A frame is about 64 ground, 30 wall, 100-180 image and
+  20-50 shadow draws.
+- Next: wall tiles, then ordinary sprites (mode 5), then shadows. What stands in the
+  way: GS memory (4 MB in all; the pool is full with a screen of floor plus effects, a
+  spell effect is a new texture every animation frame, up to 1,770 uploads in 250
+  frames in a fight); draw order (the software frame is one layer on top, so moving
+  walls without sprites puts sprites over walls they should be behind); palettes (a
+  frame asks for up to 8 palette tables). Budget GS memory on paper before starting.
+- Worth it for: software drawing is about a fifth of a fight's CPU, and the tile
+  cache's main-RAM copies can only go once walls are off it.
+
+Smaller things queued, cheap, good to batch with either:
+- Sprites ahead of tile read-ahead and first-play sounds in the stick's queue while a
+  fight is on.
+- The tile cache is trimmed when the heap is tight and the tiles are then read again
+  (`tile cache: the heap is tight`): count how many reads that causes, then stop it.
+- Monster COFs through the background loader (they are small; the game's thread reads
+  them at range entry now).
+
+### How a console run goes
+
+The owner says "up" or "go" when ps2link is running, and "done" when finished.
+
+```sh
+# build, stage, and CHECK the change is in the staged ELF (two runs went to a stale build)
+tools/port/ps2.sh cmake --build build-ps2-os        # Docker must be running: open -a Docker
+tools/port/ps2.sh mips64r5900el-ps2-elf-strip -o build-ps2-os/run/d2.elf build-ps2-os/d2.elf
+strings build-ps2-os/run/d2.elf | grep -c "<a log string the change added>"
+
+# boot (from build-ps2-os/run; usb-data present, no slow-stick)
+pkill -x ps2client-classic; : > live.txt; rm -f hs.log
+(nohup ~/.local/bin/ps2client-classic -h 192.168.0.10 -t 1800 execee host:d2.elf > ps2client.log 2>&1 &)
+# after "done"
+pkill -x ps2client-classic; cp hs.log <scratch>/hs-consoleN.log
+```
+
+Reading a run: `frame N: avg` lines for pacing; work a frame is (window ms - `the EE
+idle`) / 250; `long frame` lines say what was in each frame of 80 ms and up; `main
+thread's file reads by kind` and the four slowest; `sprite loads in the background`;
+`sprite reads: ... again`; `GS:`; `read windows` and `sprite reads of exactly their
+bytes` for the stick. A halt is `Fog halt` (grep without case).
+
+### The PCSX2 fight bench
+
+`usb-data` is a file in `build-ps2-os/run/` that makes a host boot read from the
+stick: move it aside for PCSX2 and put it back after (never leave it aside; never run
+PCSX2 while the console is connected).
+
+```sh
+mv build-ps2-os/run/usb-data <scratch>/usb-data.aside; touch build-ps2-os/run/slow-stick
+bash <scratch>/bench.sh <label>      # ~10 min: loads the save, waypoint, 18 rounds; log -> <scratch>/hs-<label>.log
+rm -f build-ps2-os/run/slow-stick build-ps2-os/run/input.txt
+mv <scratch>/usb-data.aside build-ps2-os/run/usb-data; : > build-ps2-os/run/live.txt
+```
+
+`bench.sh`, `walk.py` and `toact1.py` are local helpers, not in the repo: copies are in
+`~/.hellstation-bench/` (the scratch folder they lived in was cleaned once). They are
+worth turning into a proper `tools/port/` script.
+
+Flag files beside the ELF: `usb-data`, `slow-stick`, `sprite-wait`, `monster-wait`,
+`tile-wait`, `sound-wait`, `bg-ration`, `live-input`, `read-trace`, `stick-test`,
+`storm-budget`, `net-data`, `log-lines`, `frame-copy`.
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 

@@ -71,7 +71,7 @@ renderer, DualShock 2 input, and a build tuned for the EE.
 | ❓ | Not tried yet: long sessions |
 | ✅ | Naming a character with the pad (L3+R3, then the D-pad) |
 | ✅ | **Boots and plays on a real PS2** (SCPH-70002, FreeMcBoot): from a USB stick by uLaunchELF ([`tools/port/make-usb.sh`](tools/port/make-usb.sh)) or over the network by ps2link; menus, town and sound work |
-| ⚠️ | On the console: town is steady; walking is smoother now ground tiles are read ahead; fights still stutter (42-55 ms of work a frame against 40) (sprites and sounds are read as they come into view, from a USB 1.1 port at ~600 KB/s) |
+| ⚠️ | On the console (10 December): town is a steady 25 FPS and walking is mostly smooth; small and medium fights run at 19-23 FPS with some hitches; big fights drop to 10-14 FPS and monsters and spells flicker, because the fight needs more sprite data than the USB stick delivers or memory holds. Next: game data repacked by a build tool, then walls and sprites drawn by the graphics chip ([NEXT.md](docs/port/NEXT.md)) |
 | ⚠️ | On the console: the disc image through Open PS2 Loader hangs at boot (in patching the BIOS's file module) |
 
 ## Fitting in 32 MB
