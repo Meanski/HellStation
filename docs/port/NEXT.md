@@ -8,6 +8,20 @@ is the [issue tracker](https://github.com/Meanski/HellStation/issues).
 
 ## Start here: handover of 2026-12-10
 
+**Since the handover (2026-12-10, later): proposal A's first step is built** (PORTING_LOG,
+same date; [packs.md](packs.md)). `tools/port/make-packs.py --all` writes
+`hellstation.pak` (every monster, 163 MB) beside the MPQs; the loader reads a monster's
+sprites from it a facing at a time, every layer in one read. Not whole monster types as
+proposed below: the console's numbers say the bytes cost more than the seeks, and a
+facing is an eighth of them. PCSX2 bench: 1,255 KiB from the stick for 1,894, repeats 10
+for 33, no halt, 4,583 pieces identical to the archive. **Waiting on one console run**:
+the owner copies `~/d2data/hellstation.pak` to `mass:/HELLSTATION/` first; the staged
+ELF has it (`packs-off` beside the ELF for the comparison). Also in that build and
+not shown by PCSX2: monster COFs from the pack (look for `sprite pack: N COFs`), tiles
+waiting for on-screen sprites (`waited N x 20 ms`). Next in A: the player's layers,
+missiles, overlays and objects into the pack (647 of the bench's 1,255 KiB still come
+from the archives); the facings either side read ahead; then B.
+
 Written for a fresh session with no memory of the work. The paragraphs under "Status"
 below are the day-by-day history, newest first; this section is the summary and the
 plan. Numbers are from the owner's console (SCPH-70002, game data on a USB 1.1 stick,
@@ -79,9 +93,9 @@ Not verified:
 - The 2,816 KiB sprite cache through Act 4's town (where memory ran out on 2026-11-28).
   `drive.py acts N` failed twice in Act 1's field on 2026-12-10 (`go back: still N
   away`): fix the route before the next memory change.
-- The Linux builds have not been linked since `overlay_frames.cpp`, the sprite
-  loader's DC6 path, `lvlprest_compact.cpp` and the prefetch went in. The sanitizer
-  sweep should run over them (lvlprest and the overlay wrap build on every target).
+- The sanitizer sweep has not run since `overlay_frames.cpp`, the sprite loader's DC6
+  path, `lvlprest_compact.cpp` and the prefetch went in (`build-linux-nodbg` links
+  again as of 2026-12-10; lvlprest and the overlay wrap build on every target).
 - A few item-picture headers are still read on the game's thread from outside the
   world draw (one or two a bench run); not traced.
 
@@ -181,7 +195,7 @@ worth turning into a proper `tools/port/` script.
 
 Flag files beside the ELF: `usb-data`, `slow-stick`, `sprite-wait`, `monster-wait`,
 `tile-wait`, `sound-wait`, `bg-ration`, `live-input`, `read-trace`, `stick-test`,
-`storm-budget`, `net-data`, `log-lines`, `frame-copy`.
+`storm-budget`, `net-data`, `log-lines`, `frame-copy`, `packs-off`, `pack-check`.
 
 ## Status: sound works; fits in a retail 32 MB; towns ~22 FPS, fights vary
 

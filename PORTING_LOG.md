@@ -3567,3 +3567,54 @@ fragmented heap after nine minutes in PCSX2 and is out again.
 - The bench scripts lived in the session's scratch folder and were cleaned away;
   recovered, and kept in `~/.hellstation-bench/` (bench.sh, walk.py, toact1.py).
 
+
+## 2026-12-10 (later): a sprite pack: a monster's animation cut by facing, one read a facing
+
+In short: with `hellstation.pak` on the stick the PCSX2 bench read 1,255 KiB of
+sprites from the stick in 110 reads where it read 1,894 KiB in 139, and nothing twice
+that it had read in the last minute where 33 reads were; not yet on the console.
+
+- **What the console's numbers said first.** Run 35's big fight: 254 sprite reads,
+  2,904 KiB, 7.8 s. At 12 ms to start a read that is 3.0 s of starting and 4.7 s of
+  bytes (1.6 ms a KiB). So putting a monster's files next to each other and reading
+  them in one go, as the handover proposed, would save at most the 3 s, and a Fallen
+  is 81 files and 1,231 KiB where the IOP holds 608. The bytes are the larger part,
+  and most of them are not wanted: the game draws one facing, and a file up to 64 KiB
+  is read whole (eight facings) so that the 12 ms is paid once.
+- **The pack** (`tools/port/make-packs.py`, `docs/port/packs.md`): an animation (token,
+  mode, weapon class: `FANUHTH`) is a head and a run for each facing; a run is that
+  facing of every layer and armour variant, side by side. A Fallen standing is 13 KiB a
+  facing where its four files are 108 KiB. Every monster in monstats.txt: 207 tokens,
+  1,128 animations, 163 MB, written in 15 s from the user's own MPQs; the index held
+  in memory is 13 KiB. The tool has its own MPQ reader (PKWARE's implode for the
+  COFs; the DCCs are stored as they are).
+- **In the loader** (`sprite_async.cpp`, "Sprite packs"): a header request is answered
+  from the animation's head; a facing request reads the facing's run and puts each
+  file's part in the IOP's ring as the job it would have been, so a monster's other
+  layers are in before they are asked for. Job slots 320 to 640. `packs-off` turns it
+  off; `pack-check` compares each piece with the archive's bytes.
+- **PCSX2, the Act 1 bench at stick speed, one build, pack off then on:**
+
+  | | pack off | pack on |
+  |-|-|-|
+  | sprite reads from the stick | 139, 1,894 KiB, 4.4 s | 34 + 76 from the pack, 1,255 KiB, 3.1 s |
+  | the loader's time on its jobs | 9.4 s | 2.5 s |
+  | reads repeating one of the last minute | 33 (21 by the draw) | 10 (5 by the draw) |
+  | sprite-frames spent waiting | 549 | 513 |
+  | long frames | 17 | 23 (the bench varies 21-55) |
+  | pieces checked against the archive | | 4,583, none wrong (a run of its own) |
+
+  The 647 KiB still read from the archives are the player's layers, missiles, overlays
+  and objects: not in the pack yet. The bench is a small fight; what a big one does is
+  for the console.
+- **Monster COFs from the pack** (`hs_pack_cof`, from the whole-file load wrap): one
+  read of a KiB or two on the game's thread in place of the archive's 67-220 ms.
+  **Not exercised**: the bench's seven COF reads were all the player's
+  (`CHARS\SO\COF`), so the line `sprite pack: N COFs` has never printed.
+- **Tiles give way to sprites on screen** (`tile_prefetch.cpp`, `hs_sprite_urgent`):
+  the read-ahead waits, half a second at most, while a sprite being drawn is queued.
+  It waited once in the bench: PCSX2 does not make the queue the console does.
+- The Linux build had not compiled since `overlay_frames.cpp` went in (`<unistd.h>`
+  against the forced Winsock declarations); it links again. The stock build links.
+- For the console: `tools/port/make-packs.py --all`, then copy
+  `~/d2data/hellstation.pak` to `mass:/HELLSTATION/` on the stick.

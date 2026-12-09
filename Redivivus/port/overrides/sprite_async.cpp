@@ -36,6 +36,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <malloc.h>
 
 #include "Redivivus/port/platform.h"
 #include "Source/D2CMP/D2CMP.h"
@@ -126,6 +127,9 @@ HS_SC D2CelFileCacheEntryStrc* hs_D2CMP_SPRITECACHE_LoadDCC(char* szPath, char* 
 extern uint8_t hs_D2CMP_gaGfxHashTable[];
 extern uint8_t gaCelDataHashTable[];
 void hs_file_span(int64_t arcSize, int64_t start, uint32_t bytes, int each) __attribute__((weak));  // backend/posix/files.cpp
+int hs_packs_off, hs_pack_check;  // set by files packs-off and pack-check (backend/ps2/main.cpp)
+int hs_pack_open(const char* path) __attribute__((weak));  // backend/posix/files.cpp
+int64_t hs_pack_read(int fd, int64_t at, void* buf, uint32_t n) __attribute__((weak));
 }
 
 namespace {
@@ -147,7 +151,8 @@ struct Job {
     bool pre;        // asked for ahead of sight only (hs_sprite_prefetch): read after everything on screen
     char path[88];
 };
-constexpr int kJobs = 320;  // with the IOP's ring each is one facing of one sprite: a fight has hundreds
+constexpr int kJobs = 640;  // with the IOP's ring each is one facing of one sprite: a fight has hundreds (320 before a pack
+                            // read brought every layer's facing with the one asked for)
 constexpr uint32_t kBudget = 512u << 10;    // bytes held
 constexpr uint32_t kWholeMax = 64u << 10;   // a file up to this size is read whole
 // With the IOP's ring (a USB boot): the same. One facing at a time (4 KiB here) was
@@ -289,6 +294,280 @@ bool small_ok(size_t n) {
     return freeBytes >= (384u << 10) && largest >= n + (128u << 10);
 }
 
+Job* find(const char* path, uint32_t hash, bool whole, uint32_t offset, uint32_t size);
+
+// Sprite packs (tools/port/make-packs.py; docs/port/packs.md). A monster's animation is
+// four to ten files, one a layer and armour variant, and the game reads one facing of
+// each: from the archive that is a read a file, 12 ms on the console's stick before a
+// byte comes, and for a file up to 64 KiB all eight facings with it (30 ms for 11 KiB;
+// a big fight asked for 5 MB a minute and the stick was busy 80% of the time,
+// 2026-12-10). In hellstation.pak beside the archives an animation's files are cut by
+// facing and laid side by side: one read brings one facing of every layer, an eighth
+// of the bytes. Each file's part goes into the IOP's ring as the facing job it would
+// have been, so the rest of this file sees nothing new. A file the pack hasn't got is
+// read from the archive as before. A file packs-off beside the ELF turns it off;
+// pack-check compares what the pack gave with the archive's bytes.
+struct PackGroup { uint32_t key, at, size; };
+struct PackHead { uint32_t key, used, size; uint8_t* data; };  // an animation's head as it is in the pack
+constexpr int kPackHeads = 12;
+constexpr uint32_t kPackFile = 164;  // a file in a head: name[16], size, its first 144 bytes
+int g_packFd = -1;
+PackGroup* g_packGroups;
+uint32_t g_packCount, g_packClock;
+PackHead g_packHeads[kPackHeads];  // the loader thread's alone
+uint32_t g_packRuns, g_packRunBytes, g_packMs, g_packWith, g_packHeadReads, g_packHeaders, g_packChecked, g_packWrong;
+uint32_t word_at(const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return v; }
+
+// data\global\monsters\FA\TR\FATRLITNUHTH.dcc: the key of its animation ("fanuhth") and
+// where the file's name starts. 0: not a monster's layer file.
+uint32_t pack_key(const char* path, const char** base) {
+    const char* b = strrchr(path, '\\');
+    if (!b || b - path < 15 || strlen(b + 1) != 16) return 0;
+    b++;
+    if (strcasecmp(b + 12, ".dcc") || b[-4] != '\\' || b[-7] != '\\' || strncasecmp(b - 15, "monsters", 8) ||
+        strncasecmp(b, b - 6, 2) || strncasecmp(b + 2, b - 3, 2))
+        return 0;
+    uint32_t h = 2166136261u;
+    static const uint8_t kAt[7] = {0, 1, 7, 8, 9, 10, 11};  // token, mode, weapon class
+    for (uint8_t i : kAt) h = (h ^ (uint8_t)(b[i] | 0x20)) * 16777619u;
+    if (base) *base = b;
+    return h;
+}
+const PackGroup* pack_find(uint32_t key) {
+    uint32_t lo = 0, hi = g_packCount;
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2;
+        if (g_packGroups[mid].key < key) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < g_packCount && g_packGroups[lo].key == key ? &g_packGroups[lo] : nullptr;
+}
+bool pack_has(const char* path) {
+    if (g_packFd < 0) return false;
+    uint32_t key = pack_key(path, nullptr);
+    return key && pack_find(key);
+}
+void pack_start() {
+    if (hs_packs_off || !g_iopPool || !&hs_pack_open || !&hs_pack_read) return;
+    char path[160];
+    snprintf(path, sizeof path, "%s/hellstation.pak", hs_data_dir());
+    int fd = hs_pack_open(path);
+    if (fd < 0) return;
+    uint32_t h[4] = {};
+    PackGroup* groups = nullptr;
+    if (hs_pack_read(fd, 0, h, 16) == 16 && h[0] == 0x4b505348 && h[1] == 1 && h[2] && h[2] <= 16384 &&
+        (groups = (PackGroup*)malloc(h[2] * sizeof(PackGroup))) &&
+        hs_pack_read(fd, 16, groups, h[2] * sizeof(PackGroup)) == (int64_t)(h[2] * sizeof(PackGroup))) {
+        g_packGroups = groups;
+        g_packCount = h[2];
+        g_packFd = fd;
+        hs_log("sprite pack: %s, %u animations (%u KiB of index); a file packs-off turns it off", path, (unsigned)h[2],
+               (unsigned)(h[2] * sizeof(PackGroup) >> 10));
+    } else {
+        hs_log("sprite pack: %s is not a pack this build reads", path);
+        free(groups);
+    }
+}
+PackHead* pack_head(const PackGroup& g) {
+    PackHead* lru = &g_packHeads[0];
+    for (PackHead& h : g_packHeads) {
+        if (h.data && h.key == g.key) { h.used = ++g_packClock; return &h; }
+        if (!h.data || (lru->data && h.used < lru->used)) lru = &h;
+    }
+    uint32_t n = (g.size + 511) & ~511u;
+    if (g.size < 16 || g.size > (16u << 10) || !small_ok(n)) return nullptr;
+    uint8_t* d = (uint8_t*)memalign(64, n);
+    if (!d) return nullptr;
+    bool ok = hs_pack_read(g_packFd, g.at, d, n) >= (int64_t)g.size;
+    uint32_t files = ok ? word_at(d) : 0, dirs = ok ? word_at(d + 4) : 0, cof = ok ? word_at(d + 8) : 0;
+    if (!ok || !files || files > 64 || !dirs || dirs > 32 || 16 + 8 * dirs + kPackFile * files + cof != g.size) {
+        free(d);
+        return nullptr;
+    }
+    g_packHeadReads++;
+    free(lru->data);
+    *lru = {g.key, ++g_packClock, g.size, d};
+    return lru;
+}
+// What the pack gave against the archive's own bytes (pack-check).
+void pack_verify(const char* path, uint32_t offset, const uint8_t* bytes, uint32_t n) {
+    D2MPQFileStrc* file = nullptr;
+    hs_OpenD2File((char*)path, &file);
+    uint8_t* b = file ? (uint8_t*)malloc(n) : nullptr;
+    uint32_t got = 0;
+    if (b) {
+        if (offset) hs_SeekD2File(file, (int32_t)offset, nullptr, 0);
+        hs_orig_ReadD2File(file, b, n, &got, nullptr, nullptr, 0);
+    }
+    if (file) hs_CloseD2File(file);
+    g_packChecked++;
+    if (!b || got != n || memcmp(b, bytes, n)) {
+        if (g_packWrong++ < 16) hs_log("sprite pack: %s at %u, %u bytes: NOT what the archive has", path, (unsigned)offset, (unsigned)n);
+    }
+    free(b);
+}
+uint32_t g_packCofs, g_packCofMs;
+}  // namespace
+// A monster's COF (DATA\GLOBAL\MONSTERS\FA\COF\FANUHTH.COF) out of its animation's head,
+// for the game's own load of it (fog_exact_alloc.cpp), which is on the game's thread
+// when the monster comes into range: from the archive 67-220 ms each on the console
+// (found, read through the windows, unpacked on Storm's thread); here one read of a KiB
+// or two. The caller frees it. Null: the archive.
+extern "C" uint8_t* hs_pack_cof(const char* path, uint32_t* size) {
+    if (g_packFd < 0) return nullptr;
+    const char* b = strrchr(path, '\\');
+    if (!b || b - path < 16 || strlen(b + 1) != 11) return nullptr;
+    b++;
+    if (strcasecmp(b + 7, ".cof") || strncasecmp(b - 4, "cof\\", 4) || b[-5] != '\\' || b[-8] != '\\' ||
+        strncasecmp(b - 16, "monsters", 8) || strncasecmp(b, b - 7, 2))
+        return nullptr;
+    uint32_t key = 2166136261u;
+    for (int i = 0; i < 7; i++) key = (key ^ (uint8_t)(b[i] | 0x20)) * 16777619u;
+    const PackGroup* g = pack_find(key);
+    uint32_t n = g ? (g->size + 511) & ~511u : 0;
+    if (!g || g->size < 16 || g->size > (16u << 10) || !small_ok(n)) return nullptr;
+    uint32_t t0 = hs_ticks_ms();
+    uint8_t* d = (uint8_t*)memalign(64, n);
+    if (!d) return nullptr;
+    bool ok = hs_pack_read(g_packFd, g->at, d, n) >= (int64_t)g->size;
+    uint32_t files = ok ? word_at(d) : 0, dirs = ok ? word_at(d + 4) : 0, cof = ok ? word_at(d + 8) : 0;
+    if (!ok || !cof || files > 64 || dirs > 32 || 16 + 8 * dirs + kPackFile * files + cof != g->size) {
+        free(d);
+        return nullptr;
+    }
+    memmove(d, d + 16 + 8 * dirs + kPackFile * files, cof);
+    *size = cof;
+    g_packCofs++;
+    g_packCofMs += hs_ticks_ms() - t0;
+    return d;
+}
+namespace {
+// The loader's job answered from the pack; the lock not held. False: read it from the archive.
+bool pack_load(Job* job) {
+    const char* base = nullptr;
+    uint32_t key = pack_key(job->path, &base);
+    const PackGroup* g = key ? pack_find(key) : nullptr;
+    if (!g) return false;
+    uint32_t t0 = hs_ticks_ms();
+    PackHead* h = pack_head(*g);
+    if (!h) return false;
+    const uint32_t files = word_at(h->data), dirs = word_at(h->data + 4);
+    const uint8_t* entries = h->data + 16 + 8 * dirs;
+    int mine = -1;
+    for (uint32_t i = 0; i < files && mine < 0; i++) {
+        const char* name = (const char*)entries + kPackFile * i;
+        if (!strncasecmp(name, base, 12) && !name[12]) mine = (int)i;
+    }
+    if (mine < 0) return false;
+    const uint8_t* me = entries + kPackFile * mine;
+    const uint32_t fileSize = word_at(me + 16);
+    if (job->whole) {  // its header: held here, as a big file's is; its facings are asked for one by one
+        uint32_t n = fileSize < kHeaderBytes ? fileSize : kHeaderBytes;
+        hs_mutex_lock(g_lock);
+        bool room = make_room(n) && small_ok(n);
+        if (room) g_bytes += n;
+        hs_mutex_unlock(g_lock);
+        uint8_t* buf = room ? (uint8_t*)malloc(n) : nullptr;
+        if (buf) memcpy(buf, me + 20, n);
+        if (buf && hs_pack_check) pack_verify(job->path, 0, buf, n);
+        hs_mutex_lock(g_lock);
+        if (!buf) {
+            if (room) g_bytes -= n;
+            free_job(*job);  // no room just now: it is asked for again
+            g_full++;
+        } else {
+            job->buf = buf; job->size = n; job->got = n; job->full = n == fileSize;
+            job->state = kReady;
+            g_packHeaders++;
+        }
+        g_packMs += hs_ticks_ms() - t0;
+        hs_mutex_unlock(g_lock);
+        return true;
+    }
+    auto facing = [&](const uint8_t* e, uint32_t d, uint32_t* at, uint32_t* len) {
+        uint32_t size = word_at(e + 16), a = word_at(e + 20 + 15 + 4 * d), end = d + 1 < dirs ? word_at(e + 20 + 15 + 4 * (d + 1)) : size;
+        *at = a;
+        *len = end > a && end <= size ? end - a : 0;
+    };
+    uint32_t d = 0, at = 0, len = 0;
+    for (; d < dirs; d++) {
+        facing(me, d, &at, &len);
+        if (at == job->offset && len == job->size) break;
+    }
+    if (d == dirs) return false;
+    const uint32_t runAt = word_at(h->data + 16 + 8 * d), runLen = word_at(h->data + 20 + 8 * d), n = (runLen + 511) & ~511u;
+    size_t freeBytes = 0, largest = 0;
+    if (!runLen || runLen > (256u << 10) || !&hs_heap_room || (hs_heap_room(&freeBytes, &largest) && largest < n + (192u << 10)))
+        return false;
+    uint8_t* buf = (uint8_t*)memalign(64, n);
+    if (!buf) return false;
+    if (hs_pack_read(g_packFd, runAt, buf, n) < (int64_t)runLen) { free(buf); return false; }
+    bool done = false;
+    uint32_t pos = 0, with = 0;
+    for (uint32_t i = 0; i < files; i++) {
+        const uint8_t* e = entries + kPackFile * i;
+        facing(e, d, &at, &len);
+        if (!len || pos + len > runLen) break;  // not the pack this build reads
+        const uint8_t* seg = buf + pos;
+        pos += len;
+        char p[sizeof job->path];
+        strcpy(p, job->path);
+        char* b = p + (base - job->path);
+        memcpy(b, e, 12);
+        b[-3] = (char)e[2];
+        b[-2] = (char)e[3];
+        Job k = {};
+        k.hash = fnv(p); k.got = len; k.sum = sum_of(seg, len); k.offset = at;
+        uint32_t ik[8];
+        iop_key(k, ik);
+        hs_mutex_lock(g_iopOrder);
+        hs_mutex_lock(g_lock);
+        Job* t = (int)i == mine ? job : find(p, k.hash, false, at, len);
+        if (t && t != job) {
+            if (t->state == kReady && t->iop && t->lost && !t->pinned && !(g_temp.buf && g_temp.job == t)) { free_job(*t); g_dropped++; }
+            else if (t->state != kQueued) { hs_mutex_unlock(g_lock); hs_mutex_unlock(g_iopOrder); continue; }  // there already
+        }
+        if (!t || t->state == kFree) {
+            if (!t)
+                for (Job& c : g_jobs)
+                    if (c.state == kFree) { t = &c; break; }
+            if (!t) { hs_mutex_unlock(g_lock); hs_mutex_unlock(g_iopOrder); continue; }  // every slot taken: read when it is asked for
+            t->hash = k.hash; t->whole = false; t->offset = at; t->size = len; t->full = false; t->iop = false;
+            t->seq = g_seq++; t->lastWanted = g_frame; t->buf = nullptr; t->pinned = 0; t->pre = true;
+            strcpy(t->path, p);
+            with++;
+        }
+        t->state = kLoading;  // the slot is this file's while its bytes go to the IOP
+        hs_mutex_unlock(g_lock);
+        bool ok = hs_l2_file_store(ik, seg, len) != 0;
+        if (ok && hs_pack_check && t == job) pack_verify(p, at, seg, len);
+        hs_mutex_lock(g_lock);
+        t->got = len;
+        iop_placed(t, len);  // the ring moved on whether or not all of it arrived
+        if (ok) {
+            t->iop = true; t->sum = k.sum; t->state = kReady;
+            g_iopFiles++;
+        } else if (t == job) {
+            t->state = kFailed;
+            g_failed++;
+        } else {
+            free_job(*t);
+        }
+        if (t == job) done = true;
+        hs_mutex_unlock(g_lock);
+        hs_mutex_unlock(g_iopOrder);
+    }
+    free(buf);
+    hs_mutex_lock(g_lock);
+    if (!done) { job->state = kFailed; g_failed++; }  // the game's own load deals with it
+    g_packRuns++;
+    g_packRunBytes += runLen;
+    g_packWith += with;
+    g_packMs += hs_ticks_ms() - t0;
+    hs_mutex_unlock(g_lock);
+    return true;
+}
+
 void loader(void*) {
     hs_thread_raise(hs_thread_native_self(), 1);  // above the drawing thread, like Storm's I/O thread: it only waits
     hs_mutex_lock(g_lock);
@@ -302,6 +581,10 @@ void loader(void*) {
         }
         job->state = kLoading;
         hs_mutex_unlock(g_lock);
+        if (g_packFd >= 0 && pack_load(job)) {
+            hs_mutex_lock(g_lock);
+            continue;
+        }
         uint32_t t0 = hs_ticks_ms(), got = 0, size = job->size;
         uint8_t* buf = nullptr;
         bool room = true, heapShort = false, full = false, toIop = false;
@@ -433,6 +716,7 @@ void start() {
     g_wake = hs_cond_create();
     g_iopPool = hs_l2_files();
     g_iopOrder = hs_mutex_create();
+    pack_start();
     hs_thread* t = hs_thread_start(loader, nullptr, 32 * 1024);
     if (t) hs_thread_detach(t);
     hs_log("sprite loads: read in the background while the world is drawn; a file sprite-wait turns it off");
@@ -611,6 +895,18 @@ extern "C" void hs_sprite_async_release(const uint8_t* buf) {
     hs_mutex_unlock(g_lock);
 }
 
+// A sprite on screen is waiting for its bytes (queued or being read): the tile read-ahead
+// lets it have the stick first (tile_prefetch.cpp).
+extern "C" int hs_sprite_urgent(void) {
+    if (!g_lock) return 0;
+    int n = 0;
+    hs_mutex_lock(g_lock);
+    for (const Job& j : g_jobs)
+        if ((j.state == kQueued || j.state == kLoading) && !j.pre && g_frame - j.lastWanted < 3) { n = 1; break; }
+    hs_mutex_unlock(g_lock);
+    return n;
+}
+
 // For the heap's last resort (d2cmp.cpp): what is held here is the cheapest thing to
 // lose, read again in the background when next wanted. Bytes given back.
 extern "C" uint32_t hs_sprite_async_trim(void) {
@@ -676,6 +972,16 @@ extern "C" void hs_sprite_async_frame(void) {
     if (g_frame % 250 == 0 && (g_again || g_newReads)) {
         hs_log("sprite reads: %u asked for again within a minute of the last time (%u of them by the draw), %u new", g_again, g_againDraw, g_newReads);
         g_again = g_againDraw = g_newReads = 0;
+    }
+    if (g_frame % 250 == 0 && (g_packRuns || g_packHeaders || g_packChecked)) {
+        hs_log("sprite pack: %u facings read (%u KiB), %u other layers' facings came with them, %u headers, %u heads read, %u ms in all; "
+               "checked against the archive %u, wrong %u",
+               g_packRuns, g_packRunBytes >> 10, g_packWith, g_packHeaders, g_packHeadReads, g_packMs, g_packChecked, g_packWrong);
+        g_packRuns = g_packRunBytes = g_packWith = g_packHeaders = g_packHeadReads = g_packMs = 0;
+    }
+    if (g_frame % 250 == 0 && g_packCofs) {
+        hs_log("sprite pack: %u COFs for the game's thread, %u ms", g_packCofs, g_packCofMs);
+        g_packCofs = g_packCofMs = 0;
     }
     if (g_frame % 250 == 0 && g_memoHits) {
         hs_log("sprite look-ahead: %u requests known to be in the cache, skipped", g_memoHits);
@@ -808,7 +1114,9 @@ static int defer(D2GfxDataStrc* pGfxData, bool pre) {
     uint32_t at = hdr->adwDirectionOffsets[first], size = hdr->adwDirectionOffsets[first + 1] - at;
     uint32_t fileSize = hdr->adwDirectionOffsets[hdr->nDirections];
     if (!size || size > (192u << 10) || at + size > fileSize) return why(7, name);
-    int r = want(path, fileSize <= (g_iopPool ? kIopWholeMax : kWholeMax), at, size);
+    // A file in a pack is asked for a facing at a time, whatever its size: the pack brings
+    // that facing of the animation's other layers with it.
+    int r = want(path, fileSize <= (g_iopPool ? kIopWholeMax : kWholeMax) && !pack_has(path), at, size);
     if (r == 0) { g_deferred++; return 1; }
     return why(8, name);  // its bytes are in: the game loads it now from memory
 }
@@ -825,5 +1133,6 @@ void hs_sprite_async_fed(void) {}
 const uint8_t* hs_sprite_async_take(const char*, uint32_t, uint32_t, uint32_t*) { return nullptr; }
 void hs_sprite_async_release(const uint8_t*) {}
 uint32_t hs_sprite_async_trim(void) { return 0; }
+uint8_t* hs_pack_cof(const char*, uint32_t*) { return nullptr; }
 }
 #endif

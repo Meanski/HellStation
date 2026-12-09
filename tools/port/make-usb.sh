@@ -19,5 +19,7 @@ for f in "$DATA"/*.mpq; do
   [ "$(echo "$name" | tr 'A-Z' 'a-z')" = "d2video.mpq" ] && continue
   ln "$f" "$OUT/HELLSTATION/$name" 2>/dev/null || cp "$f" "$OUT/HELLSTATION/$name"
 done
+# The sprite pack (tools/port/make-packs.py), when it has been made.
+[ -f "$DATA/hellstation.pak" ] && { ln "$DATA/hellstation.pak" "$OUT/HELLSTATION/hellstation.pak" 2>/dev/null || cp "$DATA/hellstation.pak" "$OUT/HELLSTATION/hellstation.pak"; }
 (cd "$OUT" && zip -q -r -0 HellStation-USB.zip HELLSTATION)
 ls -la "$OUT/HellStation-USB.zip"

@@ -20,7 +20,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <fcntl.h>
-#include <unistd.h>
+#include <sys/types.h>
+// read, write and close by hand: <unistd.h> declares gethostname, and the Linux build's
+// forced includes have Winsock's.
+extern "C" {
+ssize_t read(int, void*, size_t);
+ssize_t write(int, const void*, size_t);
+int close(int);
+}
 #include <cstring>
 
 #include "Redivivus/port/platform.h"

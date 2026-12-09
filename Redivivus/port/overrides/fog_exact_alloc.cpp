@@ -764,6 +764,8 @@ void FreeMemoryPool(D2PoolManagerStrc* m) {
 // D2Hell's whole-file loader allocates every buffer from one line of its own
 // (Archive.cpp:207) and drops its caller's file and line; the wrapper puts the
 // caller's on the block, and logs the first big loads by name.
+extern "C" uint8_t* hs_pack_cof(const char* path, uint32_t* size);  // sprite_async.cpp
+extern "C" void hs_file_feed(const void* buf, uint32_t size);          // dcc_timing.cpp
 namespace D2Hell {
 HS_FOG_CC void* D2FILE_AllocAndLoadD2File(D2PoolManagerStrc* m, char* name, uint32_t* size, char* file, int32_t line) {
     uint32_t n = 0;
@@ -772,7 +774,13 @@ HS_FOG_CC void* D2FILE_AllocAndLoadD2File(D2PoolManagerStrc* m, char* name, uint
     void* p = g_on == 1 && is_loading_screen(name) ? hs_load_trimmed_dc6(m, name, &n) : nullptr;
     if (!p) {
         g_next = g_on == 1 && file && strstr(file, "SoundHdr") ? &g_sound : nullptr;
+        // A monster's COF from the sprite pack when there is one (overrides/sprite_async.cpp):
+        // the game's own load, its one read handed the bytes.
+        uint32_t cofSize = 0;
+        uint8_t* cof = name ? hs_pack_cof(name, &cofSize) : nullptr;
+        if (cof) hs_file_feed(cof, cofSize);
         p = hs_orig_AllocAndLoad(m, name, &n, file, line);
+        if (cof) { hs_file_feed(nullptr, 0); free(cof); }
         g_next = nullptr;
     }
     if (size) memcpy(size, &n, sizeof n);  // the caller's size can be misaligned (UBSan build)

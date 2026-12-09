@@ -212,6 +212,27 @@ extern "C" void hs_file_span(int64_t arcSize, int64_t start, uint32_t bytes, int
     if (g_span.data) free(g_span.data);
     g_span = {bytes != 0, each != 0, arcSize, start, bytes, -1, nullptr, 0, 0};
 }
+// A sprite pack (tools/port/make-packs.py, overrides/sprite_async.cpp): a file of its
+// own beside the archives, read a piece at a time outside the windows, each read one
+// transfer. In turn with every other read of the stick (the lock), and at the stick's
+// speed in the slow-stick bench.
+uint32_t g_packReads, g_packBytes, g_packMs;
+extern "C" int hs_pack_open(const char* path) { return open(path, O_RDONLY); }
+extern "C" int64_t hs_pack_read(int fd, int64_t at, void* buf, uint32_t n) {
+    DiscGuard g;
+    uint32_t t0 = hs_ticks_ms(), got = 0;
+    if (lseek64(fd, (off64_t)at, SEEK_SET) < 0) return -1;
+    while (got < n) {
+        ssize_t r = read(fd, (char*)buf + got, n - got);
+        if (r <= 0) break;
+        got += (uint32_t)r;
+    }
+    if (hs_slow_stick_ms > 0) hs_sleep_ms(12 + (n * 11 >> 13));  // as a span above
+    g_packReads++;
+    g_packBytes += got;
+    g_packMs += hs_ticks_ms() - t0;
+    return got;
+}
 namespace {
 void forget_windows(Pool* pool, int fd) {
     if (!pool) return;
@@ -234,6 +255,11 @@ extern "C" void hs_file_windows_report(void) {
                (unsigned)(g_spanBytes >> 10), (unsigned)g_spanMs, (unsigned)(g_spanMs / g_spans),
                g_spanMs ? (unsigned)((uint64_t)g_spanBytes * 1000 / 1024 / g_spanMs) : 0u);
         g_spans = g_spanBytes = g_spanMs = 0;
+    }
+    if (g_packReads) {
+        hs_log("sprite pack reads: %u, %u KiB, %u ms (%u ms each)", (unsigned)g_packReads, (unsigned)(g_packBytes >> 10),
+               (unsigned)g_packMs, (unsigned)(g_packMs / g_packReads));
+        g_packReads = g_packBytes = g_packMs = 0;
     }
 }
 namespace {

@@ -391,6 +391,7 @@ extern "C" int hs_tile_prefetch_off;
 extern "C" int hs_bg_ration;
 extern "C" int hs_live_input_off;  // video.cpp
 extern "C" int hs_prefetch_off;  // overrides/sprite_precache_off.cpp
+extern "C" int hs_packs_off, hs_pack_check;
 extern "C" int hs_keep_background_sprite_loads, hs_sync_sprite_loads, hs_read_trace, hs_sprite_async_off, hs_slow_stick_ms;
 extern "C" int hs_gs_renderer, hs_gs_menus;  // video.cpp
 int main(int argc, char** argv) {
@@ -518,6 +519,10 @@ int main(int argc, char** argv) {
         if (fd >= 0) { close(fd); hs_sprite_async_off = 1; hs_log("test: sprites loaded when first drawn, the frame waiting (sprite-wait)"); }
         fd = open("host:monster-wait", O_RDONLY);
         if (fd >= 0) { close(fd); hs_prefetch_off = 1; hs_log("test: a monster's sprite files not asked for until it is drawn (monster-wait)"); }
+        fd = open("host:packs-off", O_RDONLY);  // overrides/sprite_async.cpp
+        if (fd >= 0) { close(fd); hs_packs_off = 1; hs_log("test: hellstation.pak not used (packs-off)"); }
+        fd = open("host:pack-check", O_RDONLY);
+        if (fd >= 0) { close(fd); hs_pack_check = 1; hs_log("test: what the sprite pack gives compared with the archive (pack-check)"); }
         fd = open("host:storm-budget", O_RDONLY);  // overrides/storm_stream_pace.cpp
         if (fd >= 0) { close(fd); hs_storm_budget_kept = 1; hs_log("test: Storm's read budget kept (storm-budget)"); }
         fd = open("host:bg-ration", O_RDONLY);  // overrides/storm_decompress.cpp

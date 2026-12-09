@@ -57,6 +57,7 @@ int hs_heap_room(size_t* freeBytes, size_t* largest) __attribute__((weak));  // 
 int hs_tile_prefetch_off;  // a file tile-wait beside the ELF (backend/ps2/main.cpp): tiles read when drawn, as the game does
 }
 
+extern "C" int hs_sprite_urgent(void) __attribute__((weak));  // sprite_async.cpp
 namespace {
 // A tile record (Source/D2Common/D2TileLibraryEntryStrc.h; packed, 0x60 bytes).
 constexpr size_t kTileSize = 0x60, kBlockAt = 0x48, kBlockSize = 0x4C, kSubTiles = 0x50, kPath = 0x58, kNode = 0x5C;
@@ -75,7 +76,7 @@ constexpr uint32_t kMostHeld = 192u << 10;  // blocks read and not yet in the ca
 Job g_jobs[kJobs];
 hs_mutex* g_lock;
 hs_cond* g_wake;
-uint32_t g_held, g_queued, g_read, g_readBytes, g_readMs, g_placed, g_late, g_stale, g_failed, g_full, g_noRoom, g_rooms;
+uint32_t g_held, g_queued, g_read, g_readBytes, g_readMs, g_placed, g_late, g_stale, g_failed, g_full, g_noRoom, g_rooms, g_gaveWay;
 volatile int g_pending;  // queued or being read
 // Tiles from the player: the screen reaches about 5-6 tiles each way, and rooms are 8
 // tiles, so this is the rooms on screen and those a step off it. At 14 the town's
@@ -104,6 +105,7 @@ bool heap_ok(uint32_t n) {
 }
 
 void reader(void*) {
+    int s_gaveWay = 0;
     hs_thread_raise(hs_thread_native_self(), 1);  // above the drawing thread, like the sprite loader: it only waits
     hs_mutex_lock(g_lock);
     for (;;) {
@@ -117,6 +119,18 @@ void reader(void*) {
             hs_cond_wait(g_wake, g_lock, job ? 20 : 1000);
             continue;
         }
+        // A sprite on screen is waiting for the stick (it is not drawn until its bytes are
+        // in): it goes first. In a big fight on the console a sprite read took 57 ms from
+        // asking to having, 30 of it reading and the rest behind tiles and sounds
+        // (2026-12-10). For half a second at most: a tile drawn before it comes is read
+        // by the game's own thread.
+        if (&hs_sprite_urgent && s_gaveWay < 25 && hs_sprite_urgent()) {
+            s_gaveWay++;
+            g_gaveWay++;
+            hs_cond_wait(g_wake, g_lock, 20);
+            continue;
+        }
+        s_gaveWay = 0;
         job->state = kReading;
         char path[260];
         strncpy(path, job->path, sizeof path - 1);
@@ -281,9 +295,9 @@ extern "C" void hs_tile_prefetch_frame(void) {
     static uint32_t s_frames;
     if (++s_frames % 250 == 0 && (g_queued || g_stale)) {
         hs_log("tiles read ahead: %u rooms, %u tiles queued, %u read (%u KiB, %u ms), %u put in the cache, %u drawn before they came, "
-               "%u of a library that went, %u failed, %u no memory, %u with the queue full",
-               g_rooms, g_queued, g_read, g_readBytes >> 10, g_readMs, g_placed, g_late, g_stale, g_failed, g_noRoom, g_full);
-        g_rooms = g_queued = g_read = g_readBytes = g_readMs = g_placed = g_late = g_stale = g_failed = g_noRoom = g_full = 0;
+               "%u of a library that went, %u failed, %u no memory, %u with the queue full; waited %u x 20 ms for sprites on screen",
+               g_rooms, g_queued, g_read, g_readBytes >> 10, g_readMs, g_placed, g_late, g_stale, g_failed, g_noRoom, g_full, g_gaveWay);
+        g_rooms = g_queued = g_read = g_readBytes = g_readMs = g_placed = g_late = g_stale = g_failed = g_noRoom = g_full = g_gaveWay = 0;
     }
     hs_mutex_unlock(g_lock);
 }
